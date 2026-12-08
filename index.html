@@ -1,0 +1,5274 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Unflattening</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='1' width='14' height='14' fill='white' stroke='black'/><path d='M3 12 L8 4 L13 12' fill='none' stroke='black'/></svg>" />
+      <style>
+:root {
+  --ink: #000;
+  --paper: #fff;
+  --ground: #f2f2f0;
+  --line: #000;
+  --mute: #4d4d4d;
+  --hair: #c9c9c6;
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+  --gap: 20px;
+  --pad: 24px;
+  --view-bg: #a8a8a8;
+  /* Drawing square on the left; the spatial view takes the rest, larger. */
+  --draw: max(340px, min(calc((100vw - 2 * var(--pad) - var(--gap)) * 0.38), calc(100vh - 400px)));
+  --view-h: max(460px, calc(100vh - 345px));
+}
+
+[hidden] {
+  display: none !important;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 13px/1.4 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------------------------------------------------------------- bars */
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px var(--pad);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.title .name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  font-size: 15px;
+}
+
+.title .sub,
+.foot {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.model {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.model label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mute);
+}
+
+select {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 0;
+  padding: 3px 18px 3px 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  background-image: linear-gradient(45deg, transparent 50%, #000 50%), linear-gradient(135deg, #000 50%, transparent 50%);
+  background-position: calc(100% - 9px) 50%, calc(100% - 5px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+.status {
+  color: var(--ink);
+  min-width: 18ch;
+}
+
+.foot {
+  border-bottom: 0;
+  border-top: 1px solid var(--hair);
+}
+
+/* ---------------------------------------------------------------- stage */
+
+.stage {
+  display: grid;
+  grid-template-columns: var(--draw) minmax(0, 1fr);
+  gap: var(--gap);
+  padding: var(--pad);
+  align-items: start;
+}
+
+.panel {
+  min-width: 0;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 8px;
+  min-height: 30px;
+}
+
+.panel-head h2 {
+  flex: none;
+}
+
+.panel-head .meta {
+  margin-left: auto;
+}
+
+h2 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.meta {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60%;
+}
+
+.meta.stale {
+  color: var(--ink);
+}
+
+.viewport {
+  position: relative;
+  width: var(--draw);
+  height: var(--draw);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+#view-host {
+  width: 100%;
+  height: var(--view-h);
+  background: var(--view-bg);
+}
+
+#three-host {
+  position: absolute;
+  inset: 0;
+}
+
+/* Depth map as the second view of the spatial panel. */
+#depth-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--view-bg);
+}
+
+.depth-square {
+  position: relative;
+  height: 100%;
+  aspect-ratio: 1;
+  max-width: 100%;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.depth-info {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 300px;
+  padding: 8px 10px 9px;
+  background: rgba(255, 255, 255, 0.93);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: opacity 0.15s;
+}
+/* hover to see the depth map (and crease labels) underneath */
+.depth-info:hover {
+  opacity: 0.12;
+}
+
+.seg.small button {
+  padding: 3px 10px;
+}
+
+.hint {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--mute);
+  line-height: 1.5;
+}
+
+.spatial-controls .method-label {
+  width: auto;
+  margin-left: 10px;
+}
+
+.slider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px 22px;
+}
+
+.viewport canvas,
+.viewport img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#draw-canvas {
+  cursor: crosshair;
+}
+
+#depth-canvas {
+  image-rendering: auto;
+  background: var(--paper);
+}
+
+#crease-canvas {
+  pointer-events: none;
+}
+
+.swatches {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+}
+
+.swatches button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--hair);
+}
+
+.swatches button.on {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.bg-swatches {
+  flex: 0 0 auto;
+}
+
+.bg-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bg-custom input[type='color'] {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--hair);
+  background: none;
+  cursor: pointer;
+}
+
+.bg-custom input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.bg-custom input[type='color']::-webkit-color-swatch {
+  border: 0;
+}
+
+button.toggle {
+  min-width: 64px;
+}
+
+button.toggle::before {
+  content: 'off · ';
+  opacity: 0.75;
+}
+
+button.toggle.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+button.toggle.on::before {
+  content: 'on · ';
+}
+
+.swatches button:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+
+
+
+#three-host canvas {
+  cursor: grab;
+}
+
+#three-host canvas:active {
+  cursor: grabbing;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--mute);
+  pointer-events: none;
+}
+
+.drop-hint {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px dashed var(--line);
+  pointer-events: none;
+}
+
+.viewport.dragging .drop-hint {
+  display: grid;
+}
+
+/* loader */
+.loader {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 12px 12px;
+  background: rgba(255, 255, 255, 0.92);
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.loader[hidden] {
+  display: none;
+}
+
+.loader-text {
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track {
+  height: 2px;
+  background: var(--hair);
+  overflow: hidden;
+  position: relative;
+}
+
+.fill {
+  height: 100%;
+  width: 0;
+  background: var(--ink);
+  transition: width 0.15s linear;
+}
+
+.track.indeterminate .fill {
+  width: 30%;
+  position: absolute;
+  animation: slide 1.1s ease-in-out infinite;
+}
+
+@keyframes slide {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.grow {
+  flex: 1;
+}
+
+button {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+button:disabled {
+  border-color: var(--hair);
+  color: var(--hair);
+  cursor: default;
+}
+
+button.primary {
+  background: var(--ink);
+  color: var(--paper);
+  padding: 9px 12px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+button.primary:disabled {
+  background: var(--paper);
+}
+
+.seg {
+  display: flex;
+}
+
+.seg button + button {
+  border-left: 0;
+}
+
+.seg button.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.seg.grow button {
+  flex: 1;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.slider > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+output {
+  font-variant-numeric: tabular-nums;
+}
+
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  background: transparent;
+  margin: 0;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--ink);
+}
+
+input[type='range']::-moz-range-track {
+  height: 1px;
+  background: var(--ink);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 9px;
+  height: 13px;
+  margin-top: -6px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: 0;
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 9px;
+  height: 13px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: 0;
+}
+
+input[type='range']:focus-visible {
+  outline: 1px dotted var(--ink);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+input[type='checkbox'] {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--ink);
+  margin: 0;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+input[type='checkbox']:checked {
+  background: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--paper);
+}
+
+.tests {
+  align-items: flex-start;
+}
+
+.label {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--mute);
+  padding-top: 5px;
+  width: 6ch;
+}
+
+.test-list {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.test-list button {
+  padding: 5px 6px;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.test-list img {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--hair);
+  flex: none;
+}
+
+.test-list button:hover img {
+  border-color: var(--paper);
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.ramp {
+  flex: 1;
+  height: 8px;
+  border: 1px solid var(--line);
+  background: linear-gradient(to right, #000, #fff);
+}
+
+.readout {
+  display: grid;
+  grid-template-columns: 10ch 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.readout dt {
+  color: var(--mute);
+}
+
+.readout dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice {
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+  background: var(--paper);
+}
+
+.notice.error {
+  border-style: dashed;
+}
+
+/* ---------------------------------------------------------------- narrow */
+
+@media (max-width: 900px) {
+  :root {
+    --draw: calc(100vw - 2 * var(--pad));
+    --view-h: calc(100vw - 2 * var(--pad));
+  }
+
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+.label.bg-label {
+  width: auto;
+  padding-top: 0;
+}
+
+/* keep the 3D / Depth switch next to its heading */
+#view-seg {
+  margin-right: auto;
+}
+
+    </style>
+    <script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  }
+}
+    </script>
+  </head>
+  <body>
+    <header class="bar">
+      <div class="title">
+        <span class="name">Unflattening</span>
+      </div>
+      <div class="model">
+        <label>model
+          <select id="model-select"></select>
+        </label>
+        <label>backend
+          <select id="device-select">
+            <option value="auto">auto</option>
+            <option value="webgpu">webgpu</option>
+            <option value="wasm">wasm</option>
+          </select>
+        </label>
+        <label>precision
+          <select id="dtype-select">
+            <option value="auto">auto</option>
+            <option value="fp32">fp32</option>
+            <option value="fp16">fp16</option>
+            <option value="q8">q8</option>
+          </select>
+        </label>
+        <span id="model-status" class="status" hidden>model: idle</span>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- 01 — Drawing -->
+      <section class="panel" id="panel-drawing">
+        <div class="panel-head">
+          <h2>01 — Drawing</h2>
+          <span class="meta" id="drawing-meta" hidden>1024 × 1024</span>
+        </div>
+        <div class="viewport" id="drop-zone">
+          <canvas id="draw-canvas" aria-label="Drawing canvas"></canvas>
+          <div class="drop-hint">Drop image</div>
+        </div>
+        <div class="controls">
+          <div class="row">
+            <div class="seg" role="group" aria-label="Tool">
+              <button id="tool-brush" class="on" title="Brush (B)">Brush</button>
+              <button id="tool-pen" title="Pen (P): click = corner, drag = curve, click the first point to close, click the last point / Enter to finish, Esc to cancel">Pen</button>
+              <button id="tool-shape" title="Shapes (U): drag; Shift = 45° / square / circle">Shape</button>
+              <button id="tool-fill" title="Fill a closed area with the current colour (F). Grey fills give the model shading cues.">Fill</button>
+              <button id="tool-eraser" title="Eraser (E)">Eraser</button>
+            </div>
+            <label class="slider grow">
+              <span>Size <output id="brush-size-out">8</output></span>
+              <input id="brush-size" type="range" min="1" max="80" value="8" />
+            </label>
+          </div>
+          <div class="row" id="shape-options" hidden>
+            <span class="label">Shape</span>
+            <div class="seg" id="shape-seg" role="group" aria-label="Shape">
+              <button data-shape="line" title="Line">Line</button>
+              <button data-shape="rect" class="on" title="Rectangle">Rect</button>
+              <button data-shape="ellipse" title="Ellipse">Ellipse</button>
+            </div>
+            <label class="check"><input type="checkbox" id="shape-filled" /> Filled</label>
+          </div>
+          <div class="row hint" id="pen-hint" hidden>click = corner · drag = curve · click first point = close · click last point / Enter = finish · Esc = cancel · ⌫ = undo point</div>
+          <div class="row">
+            <span class="label">Color</span>
+            <div class="swatches" id="swatches" role="group" aria-label="Brush colour">
+              <button data-color="#000000" class="on" title="Black (1)"></button>
+              <button data-color="#8a8a8a" title="Grey (2): shading gives the model depth cues"></button>
+              <button data-color="#c8c8c8" title="Light grey (3)"></button>
+              <button data-color="#e0352b" title="Red (4)"></button>
+              <button data-color="#f2b705" title="Yellow (5)"></button>
+              <button data-color="#1f9d55" title="Green (6)"></button>
+              <button data-color="#2457d6" title="Blue (7)"></button>
+            </div>
+          </div>
+          <div class="row">
+            <button id="undo" title="Undo (Ctrl/⌘ Z)">Undo</button>
+            <button id="redo" title="Redo (Ctrl/⌘ Shift Z)">Redo</button>
+            <button id="clear">Clear</button>
+            <button id="upload-btn">Upload</button>
+            <input id="upload" type="file" accept="image/*" hidden />
+          </div>
+          <div class="row tests">
+            <span class="label">Tests</span>
+            <div id="test-list" class="test-list"></div>
+          </div>
+          <div class="row">
+            <button id="generate" class="primary grow" title="Generate 3D (G)">Generate 3D →</button>
+          </div>
+          <div class="notice" id="notice" hidden></div>
+        </div>
+      </section>
+
+      <!-- 02 — Spatial Translation (with the depth map as a second view) -->
+      <section class="panel" id="panel-spatial">
+        <div class="panel-head">
+          <h2>02 — Spatial Translation</h2>
+          <div class="seg small" id="view-seg" role="group" aria-label="View">
+            <button data-view="3d" class="on" title="3D form (D toggles)">3D</button>
+            <button data-view="depth" title="The model's depth map (D toggles)">Depth</button>
+          </div>
+          <span class="meta" id="spatial-meta" hidden>flat</span>
+        </div>
+        <div class="viewport" id="view-host">
+          <div id="three-host"></div>
+          <div id="depth-view" hidden>
+            <div class="depth-square">
+              <canvas id="depth-canvas" aria-label="Model depth map"></canvas>
+              <canvas id="crease-canvas" aria-label="Creases derived from depth"></canvas>
+              <div class="placeholder" id="depth-placeholder">No depth inferred yet.<br />Draw, then Generate 3D.</div>
+            </div>
+            <div class="depth-info">
+              <div class="legend">
+                <span>far</span>
+                <div class="ramp"></div>
+                <span>near</span>
+              </div>
+              <dl class="readout" id="readout">
+                <dt>depth</dt><dd id="depth-meta">—</dd>
+                <dt>model</dt><dd id="r-model">—</dd>
+                <dt>backend</dt><dd id="r-backend">—</dd>
+                <dt>inference</dt><dd id="r-time">—</dd>
+                <dt>raw range</dt><dd id="r-range">—</dd>
+                <dt>input</dt><dd id="r-input">—</dd>
+                <dt>creases</dt><dd id="r-creases">—</dd>
+              </dl>
+            </div>
+          </div>
+          <div class="loader" id="loader" hidden>
+            <div class="loader-text" id="loader-text">Loading model…</div>
+            <div class="track"><div class="fill" id="loader-fill"></div></div>
+          </div>
+        </div>
+        <div class="controls spatial-controls">
+          <div class="row">
+            <span class="label">Form</span>
+            <div class="seg" id="form-seg" role="group" aria-label="How the marks are placed in space">
+              <button data-form="lines" class="on" title="Lines as 3D tubes, filled areas as surfaces">Lines</button>
+              <button data-form="particles" title="One point per ink pixel, at the depth the model read there">Particles</button>
+            </div>
+            <span class="label method-label">Method</span>
+            <div class="seg" id="method-seg" role="group" aria-label="Spatial translation method"></div>
+            <span class="grow"></span>
+            <button class="toggle" id="ground" aria-pressed="false" title="Machine's ground: the model's raw reading of the whole page, paper included — the space it reads into a flat sheet (M)">Ground</button>
+            <button class="toggle on" id="ghost" aria-pressed="true" title="Faint flat drawing at its original position (H)">Ghost</button>
+            <button class="toggle on" id="grid" aria-pressed="true" title="Grid on the picture plane (R)">Grid</button>
+          </div>
+          <div class="row">
+            <span class="label bg-label">Background</span>
+            <div class="swatches bg-swatches" id="bg-swatches" role="group" aria-label="Background colour"></div>
+            <label class="bg-custom" title="Custom background colour"><input type="color" id="bg-color" value="#a8a8a8" /> Custom</label>
+          </div>
+          <div class="slider-grid">
+            <label class="slider fold-only">
+              <span>Folds (max) <output id="folds-out">4</output></span>
+              <input id="folds" type="range" min="1" max="12" step="1" value="4" />
+            </label>
+            <label class="slider fold-only">
+              <span>Fold angle <output id="fold-angle-out">100°</output></span>
+              <input id="fold-angle" type="range" min="0" max="180" step="1" value="100" />
+            </label>
+            <label class="slider">
+              <span><span id="strength-label">Relief</span> <output id="strength-out">0.30</output></span>
+              <input id="strength" type="range" min="0" max="1.5" step="0.01" value="0.3" />
+            </label>
+            <label class="slider">
+              <span><span id="thickness-label">Line thickness</span> <output id="thickness-out">1.00×</output></span>
+              <input id="thickness" type="range" min="0.3" max="3" step="0.05" value="1" />
+            </label>
+            <label class="slider">
+              <span>Smoothness <output id="smooth-out">0.15</output></span>
+              <input id="smooth" type="range" min="0" max="1" step="0.01" value="0.15" />
+            </label>
+          </div>
+          <div class="row">
+            <button id="transform" class="grow">Transform ▷</button>
+            <button id="reset-view" class="grow">Reset view</button>
+            <button id="export-obj" class="grow" disabled>Export OBJ</button>
+            <button id="export-png" class="grow" disabled title="Still image of the current 3D view">Export PNG</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="bar foot">
+      <span>Brighter = nearer, as read by the model. Depth is relative and normalized per drawing.</span>
+      <span>B brush · P pen · U shape · F fill · E eraser · 1–7 colour · [ ] size · D depth view · M ground · H ghost · R grid · G generate · T transform</span>
+    </footer>
+
+    <script type="text/worker" id="depth-worker-src">
+/**
+ * Depth estimation worker.
+ *
+ * Runs a pretrained monocular depth model with Transformers.js off the main
+ * thread. Tries WebGPU first and falls back to WASM (CPU) if WebGPU is
+ * unavailable or fails.
+ *
+ * Messages in:
+ *   { type: 'load', id, model, device: 'auto'|'webgpu'|'wasm', dtype: 'auto'|'fp32'|'fp16'|'q8' }
+ *   { type: 'estimate', id, width, height, rgba: ArrayBuffer }
+ * Messages out:
+ *   { type: 'progress', id, file, progress, loaded, total, status }
+ *   { type: 'ready', id, device, dtype, model }
+ *   { type: 'result', id, width, height, depth: ArrayBuffer(Float32), ms }
+ *   { type: 'error', id, message }
+ */
+const libPromise = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js');
+
+let pipeline, env, RawImage;
+
+/** Resolves once Transformers.js is available and configured. */
+const libReady = libPromise.then(async (lib) => {
+  ({ pipeline, env, RawImage } = lib);
+
+  // ONNX Runtime WASM files load from the jsDelivr CDN (Transformers.js default).
+  env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
+    ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))
+    : 1;
+  env.allowLocalModels = false;
+
+  // Some contexts have no usable Cache Storage; download the weights
+  // without caching rather than failing.
+  try {
+    await caches.open('transformers-cache-probe');
+  } catch {
+    env.useBrowserCache = false;
+  }
+});
+
+let estimator = null;
+let active = { model: null, device: null, dtype: null };
+
+async function webgpuInfo() {
+  if (!('gpu' in navigator)) return null;
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) return null;
+    return { f16: adapter.features.has('shader-f16') };
+  } catch {
+    return null;
+  }
+}
+
+function pickDtype(requested, device, gpu) {
+  if (requested !== 'auto') return requested;
+  if (device === 'webgpu') return gpu?.f16 ? 'fp16' : 'fp32';
+  return 'fp32';
+}
+
+async function load({ id, model, device, dtype }) {
+  const progress_callback = (p) => {
+    if (p.status === 'progress' || p.status === 'download' || p.status === 'initiate' || p.status === 'done') {
+      self.postMessage({ type: 'progress', id, status: p.status, file: p.file, progress: p.progress, loaded: p.loaded, total: p.total });
+    }
+  };
+
+  const gpu = device === 'wasm' ? null : await webgpuInfo();
+  const candidates = [];
+  if (device !== 'wasm' && gpu) candidates.push('webgpu');
+  if (device !== 'webgpu' || !gpu) candidates.push('wasm');
+
+  let lastErr = null;
+  for (const dev of candidates) {
+    const dt = pickDtype(dtype, dev, gpu);
+    try {
+      if (estimator) {
+        await estimator.dispose?.();
+        estimator = null;
+      }
+      self.postMessage({ type: 'progress', id, status: 'init', file: `${model} · ${dev} · ${dt}` });
+      estimator = await pipeline('depth-estimation', model, { device: dev, dtype: dt, progress_callback });
+      // Warm-up run catches backends that load but cannot execute.
+      const probe = new RawImage(new Uint8ClampedArray(56 * 56 * 3).fill(255), 56, 56, 3);
+      await estimator(probe);
+      active = { model, device: dev, dtype: dt };
+      self.postMessage({ type: 'ready', id, ...active });
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[depth.worker] ${dev}/${dt} failed, trying next backend`, err);
+    }
+  }
+  throw lastErr ?? new Error('No inference backend available');
+}
+
+async function estimate({ id, width, height, rgba }) {
+  if (!estimator) throw new Error('Model not loaded');
+  const src = new Uint8ClampedArray(rgba);
+  const rgb = new Uint8ClampedArray(width * height * 3);
+  for (let i = 0, j = 0; i < src.length; i += 4, j += 3) {
+    rgb[j] = src[i];
+    rgb[j + 1] = src[i + 1];
+    rgb[j + 2] = src[i + 2];
+  }
+  const image = new RawImage(rgb, width, height, 3);
+  const t0 = performance.now();
+  // `predicted_depth` is the raw model output (relative inverse depth, i.e.
+  // larger = closer), already bilinearly resized to the input resolution.
+  const { predicted_depth } = await estimator(image);
+  const ms = performance.now() - t0;
+  const [h, w] = predicted_depth.dims.slice(-2);
+  const data = Float32Array.from(predicted_depth.data);
+  self.postMessage({ type: 'result', id, width: w, height: h, depth: data.buffer, ms, ...active }, [data.buffer]);
+}
+
+self.addEventListener('message', async (e) => {
+  const msg = e.data;
+  try {
+    await libReady;
+    if (msg.type === 'load') await load(msg);
+    else if (msg.type === 'estimate') await estimate(msg);
+  } catch (err) {
+    self.postMessage({ type: 'error', id: msg.id, message: err?.message ?? String(err) });
+  }
+});
+
+    </script>
+    <script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+// ---- src/drawing/ink.js
+/**
+ * What counts as ink: anything clearly darker than white in at least one
+ * channel. Luminance alone would miss light colours such as yellow.
+ */
+const INK_MIN_CHANNEL = 215;
+
+/** @returns {boolean} */
+function isInk(r, g, b) {
+  return Math.min(r, g, b) < INK_MIN_CHANNEL;
+}
+
+/** 0 for white paper … 1 for full-strength ink of any colour. */
+function inkStrength(r, g, b) {
+  return 1 - Math.min(r, g, b) / 255;
+}
+
+// ---- src/depth/DepthField.js
+/**
+ * DepthField — normalized, optionally smoothed, model depth on a regular grid.
+ *
+ * The raw model output (relative inverse depth: larger = closer) is min–max
+ * normalized to [0, 1], so 1 = nearest, 0 = farthest. Smoothing is a
+ * separable Gaussian applied to the normalized field and is cheap enough to
+ * recompute on every slider change, so the model never needs to rerun.
+ */
+
+/** Relative range below which a depth map is treated as effectively flat. */
+const FLAT_THRESHOLD = 1e-4;
+
+class DepthField {
+  /**
+   * @param {Float32Array} raw
+   * @param {number} width
+   * @param {number} height
+   */
+  constructor(raw, width, height) {
+    this.width = width;
+    this.height = height;
+    this.raw = raw;
+
+    let min = Infinity;
+    let max = -Infinity;
+    let finite = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const v = raw[i];
+      if (!Number.isFinite(v)) continue;
+      finite++;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (!finite) {
+      min = 0;
+      max = 0;
+    }
+    const range = max - min;
+    const scale = Math.max(Math.abs(max), Math.abs(min), 1e-12);
+    this.stats = { min, max, range, invalid: raw.length - finite };
+    /** True when the model sees no meaningful depth variation. */
+    this.isFlat = !(range / scale > FLAT_THRESHOLD);
+
+    this.normalized = new Float32Array(raw.length);
+    if (!this.isFlat) {
+      const inv = 1 / range;
+      for (let i = 0; i < raw.length; i++) {
+        const v = raw[i];
+        this.normalized[i] = Number.isFinite(v) ? (v - min) * inv : 0;
+      }
+    }
+    this.values = this.normalized;
+    this._smoothCache = { sigma: 0, values: this.normalized, lo: 0, hi: 1 };
+  }
+
+  /**
+   * Returns the field smoothed by a Gaussian with the given sigma, in units
+   * of field pixels. Cached for the last sigma used.
+   */
+  smoothed(sigma) {
+    return this.smoothedWithRange(sigma).values;
+  }
+
+  /**
+   * Like smoothed(), plus the range [lo, hi] (in normalized units) that the
+   * re-stretched values came from, so they can be mapped back:
+   * normalized = lo + v · (hi − lo).
+   */
+  smoothedWithRange(sigma) {
+    if (sigma <= 0.01) return { values: this.normalized, lo: 0, hi: 1 };
+    if (Math.abs(this._smoothCache.sigma - sigma) < 1e-6) return this._smoothCache;
+    const out = gaussianBlur(this.normalized, this.width, this.height, sigma);
+    // Re-stretch to [0,1] so smoothing changes the shape, not the depth range.
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] < lo) lo = out[i];
+      if (out[i] > hi) hi = out[i];
+    }
+    if (hi - lo > 1e-9) {
+      const k = 1 / (hi - lo);
+      for (let i = 0; i < out.length; i++) out[i] = (out[i] - lo) * k;
+    } else {
+      lo = 0;
+      hi = 1;
+    }
+    this._smoothCache = { sigma, values: out, lo, hi };
+    return this._smoothCache;
+  }
+
+  /**
+   * Bilinear sample of `values` at texture coordinates (u, v), where u runs
+   * left→right and v runs bottom→top (Three.js UV convention). Row 0 of the
+   * field is the top of the drawing.
+   */
+  static sample(values, width, height, u, v) {
+    const x = Math.min(Math.max(u, 0), 1) * (width - 1);
+    const y = (1 - Math.min(Math.max(v, 0), 1)) * (height - 1);
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const x1 = Math.min(x0 + 1, width - 1);
+    const y1 = Math.min(y0 + 1, height - 1);
+    const fx = x - x0;
+    const fy = y - y0;
+    const a = values[y0 * width + x0];
+    const b = values[y0 * width + x1];
+    const c = values[y1 * width + x0];
+    const d = values[y1 * width + x1];
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  }
+
+  /** Draws `values` as a grayscale image (bright = near) into a canvas. */
+  static toCanvas(values, width, height, canvas = document.createElement('canvas')) {
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(width, height);
+    const d = img.data;
+    for (let i = 0, j = 0; i < values.length; i++, j += 4) {
+      const g = Math.round(Math.min(Math.max(values[i], 0), 1) * 255);
+      d[j] = d[j + 1] = d[j + 2] = g;
+      d[j + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+}
+
+/** Separable Gaussian blur with edge clamping. */
+function gaussianBlur(src, w, h, sigma) {
+  const radius = Math.max(1, Math.ceil(sigma * 3));
+  const kernel = new Float32Array(radius * 2 + 1);
+  let sum = 0;
+  for (let i = -radius; i <= radius; i++) {
+    const k = Math.exp(-(i * i) / (2 * sigma * sigma));
+    kernel[i + radius] = k;
+    sum += k;
+  }
+  for (let i = 0; i < kernel.length; i++) kernel[i] /= sum;
+
+  const tmp = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const xx = x + k < 0 ? 0 : x + k >= w ? w - 1 : x + k;
+        acc += src[row + xx] * kernel[k + radius];
+      }
+      tmp[row + x] = acc;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      let acc = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const yy = y + k < 0 ? 0 : y + k >= h ? h - 1 : y + k;
+        acc += tmp[yy * w + x] * kernel[k + radius];
+      }
+      out[y * w + x] = acc;
+    }
+  }
+  return out;
+}
+
+// ---- src/spatial/folding.js
+/**
+ * Depth-guided folding.
+ *
+ * Turns the model's depth map into a set of straight creases and folds the
+ * sheet along them, like paper:
+ *
+ * 1. Crease detection: every straight line across the sheet is scored by how
+ *    differently the model reads the two sides — both overall (mean depth of
+ *    each whole side, weighted by balance) and locally (a narrow band on each
+ *    side of the line). It is a Hough-style search. Strong lines that do not
+ *    cross each other too obliquely become creases, so folds land where the
+ *    model sees the clearest near/far divisions.
+ * 2. Folding: creases are applied in order of strength. For each crease the
+ *    smaller side (the flap) is rotated rigidly about the crease's current
+ *    position in 3D. If the model reads the flap as nearer than the rest, it
+ *    folds toward the viewer (mountain); otherwise away (valley). The angle
+ *    scales with the crease's depth contrast.
+ * 3. Relief: before folding, the depth also displaces the sheet slightly, so
+ *    the flaps carry the model's finer reading with them.
+ *
+ * The sheet is never stretched by the folds themselves, only rotated.
+ */
+
+
+const GRID = 128; // resolution of the crease search
+const ANGLES = 90; // 2° steps over 0…180°
+const BAND = 6; // band width on each side of a candidate line (grid px)
+const MIN_AREA = 0.06; // ignore creases that cut off less than 6% of the sheet
+const MAX_CANDIDATES = 4000;
+const MARGIN = 4; // grid px ignored at the border (models often vignette edges)
+const MIN_CROSS_ANGLE = (30 * Math.PI) / 180; // creases may not cross more obliquely
+const MIN_PARALLEL_GAP = 0.3; // sheet units between near-parallel creases
+const MIN_RELATIVE_SCORE = 0.3; // weaker creases are dropped
+
+/** Downsample a depth field to GRID × GRID by box averaging. */
+function downsample(values, width, height) {
+  const g = new Float32Array(GRID * GRID);
+  for (let y = 0; y < GRID; y++) {
+    const y0 = Math.floor((y * height) / GRID);
+    const y1 = Math.max(y0 + 1, Math.floor(((y + 1) * height) / GRID));
+    for (let x = 0; x < GRID; x++) {
+      const x0 = Math.floor((x * width) / GRID);
+      const x1 = Math.max(x0 + 1, Math.floor(((x + 1) * width) / GRID));
+      let s = 0;
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) s += values[yy * width + xx];
+      g[y * GRID + x] = s / ((y1 - y0) * (x1 - x0));
+    }
+  }
+  return g;
+}
+
+/**
+ * Scores all candidate lines. Lines are expressed in sheet coordinates
+ * (X, Y ∈ [-1, 1], Y up) as n·P = rho with unit normal n = (nx, ny).
+ */
+function scoreLines(values, width, height, weights) {
+  const g = downsample(values, width, height);
+  const bin = 2 / GRID;
+  const offset = Math.SQRT2;
+  const nb = Math.ceil((2 * offset) / bin) + 2;
+  let total = 0;
+  for (let y = MARGIN; y < GRID - MARGIN; y++) for (let x = MARGIN; x < GRID - MARGIN; x++) total += weights ? weights[y * GRID + x] : 1;
+  const X = new Float32Array(GRID);
+  for (let i = 0; i < GRID; i++) X[i] = ((i + 0.5) / GRID) * 2 - 1;
+
+  const sum = new Float64Array(nb);
+  const cnt = new Float64Array(nb);
+  const PS = new Float64Array(nb + 1);
+  const PC = new Float64Array(nb + 1);
+  const cands = [];
+
+  for (let a = 0; a < ANGLES; a++) {
+    const th = (a * Math.PI) / ANGLES;
+    const nx = Math.cos(th);
+    const ny = Math.sin(th);
+    sum.fill(0);
+    cnt.fill(0);
+    for (let y = MARGIN; y < GRID - MARGIN; y++) {
+      const Y = -X[y]; // row 0 is the top of the drawing → Y = +1
+      for (let x = MARGIN; x < GRID - MARGIN; x++) {
+        const k = Math.floor((nx * X[x] + ny * Y + offset) / bin);
+        const w = weights ? weights[y * GRID + x] : 1;
+        sum[k] += w * g[y * GRID + x];
+        cnt[k] += w;
+      }
+    }
+    for (let i = 0; i < nb; i++) {
+      PS[i + 1] = PS[i] + sum[i];
+      PC[i + 1] = PC[i] + cnt[i];
+    }
+    for (let b = BAND; b <= nb - BAND; b++) {
+      const below = PC[b] / total;
+      if (below < MIN_AREA || below > 1 - MIN_AREA) continue;
+      const cA = PC[b] - PC[b - BAND];
+      const cB = PC[b + BAND] - PC[b];
+      if (cA < BAND * 4 || cB < BAND * 4) continue;
+      const mA = (PS[b] - PS[b - BAND]) / cA;
+      const mB = (PS[b + BAND] - PS[b]) / cB;
+      const coverage = Math.min(1, Math.min(cA, cB) / (BAND * GRID));
+      const local = Math.abs(mA - mB) * Math.sqrt(coverage);
+      // Whole-side contrast, weighted by balance (Otsu-like, in 0…1).
+      const MA = PS[b] / PC[b];
+      const MB = (PS[nb] - PS[b]) / (PC[nb] - PC[b]);
+      const global = 2 * Math.sqrt(below * (1 - below)) * Math.abs(MA - MB);
+      const score = 0.5 * local + 0.5 * global;
+      if (score <= 0) continue;
+      cands.push({ th, nx, ny, rho: b * bin - offset, score, below, meanBelow: mA, meanAbove: mB });
+    }
+  }
+  cands.sort((p, q) => q.score - p.score);
+  if (cands.length > MAX_CANDIDATES) cands.length = MAX_CANDIDATES;
+  return cands;
+}
+
+/**
+ * Per-cell weights (GRID × GRID) that concentrate the crease search on the
+ * drawn lines: ~1 on and near ink, a small floor on empty paper. With them,
+ * a side's "area" is its share of the drawing rather than of the page.
+ */
+function inkWeights(canvas) {
+  const c = document.createElement('canvas');
+  c.width = c.height = GRID;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, GRID, GRID);
+  ctx.drawImage(canvas, 0, 0, GRID, GRID);
+  const d = ctx.getImageData(0, 0, GRID, GRID).data;
+  let w = new Float32Array(GRID * GRID);
+  for (let i = 0; i < w.length; i++) w[i] = inkStrength(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+  // Spread ink influence ~4 cells with two box blurs, then lift and clamp.
+  for (let pass = 0; pass < 2; pass++) {
+    const t = new Float32Array(w.length);
+    const r = 2;
+    for (let y = 0; y < GRID; y++) {
+      for (let x = 0; x < GRID; x++) {
+        let s = 0;
+        let n = 0;
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const xx = x + dx;
+            const yy = y + dy;
+            if (xx < 0 || yy < 0 || xx >= GRID || yy >= GRID) continue;
+            s += w[yy * GRID + xx];
+            n++;
+          }
+        }
+        t[y * GRID + x] = s / n;
+      }
+    }
+    w = t;
+  }
+  for (let i = 0; i < w.length; i++) w[i] = 0.02 + Math.min(1, w[i] * 6);
+  return w;
+}
+
+/** True if two creases are too alike or cross too obliquely on the sheet. */
+function conflicts(p, q) {
+  let dth = Math.abs(p.th - q.th);
+  let rq = q.rho;
+  if (dth > Math.PI / 2) {
+    dth = Math.PI - dth;
+    rq = -rq; // the same line seen from the opposite normal
+  }
+  const det = p.nx * q.ny - p.ny * q.nx;
+  if (Math.abs(det) < 1e-6) return Math.abs(p.rho - rq) < MIN_PARALLEL_GAP;
+  // Intersection point of the two lines.
+  const x = (p.rho * q.ny - p.ny * q.rho) / det;
+  const y = (p.nx * q.rho - p.rho * q.nx) / det;
+  const crossesOnSheet = Math.abs(x) <= 1.05 && Math.abs(y) <= 1.05;
+  if (crossesOnSheet) return dth < MIN_CROSS_ANGLE;
+  return dth < MIN_CROSS_ANGLE && Math.abs(p.rho - rq) < MIN_PARALLEL_GAP;
+}
+
+/** Clips the line n·P = rho to the sheet. Returns [t0, t1] along P = n·rho + t·a, or null. */
+function clipToSheet(nx, ny, rho) {
+  const ax = ny;
+  const ay = -nx;
+  const px = nx * rho;
+  const py = ny * rho;
+  let t0 = -Infinity;
+  let t1 = Infinity;
+  for (const [p, d] of [
+    [px, ax],
+    [py, ay],
+  ]) {
+    if (Math.abs(d) < 1e-9) {
+      if (p < -1 || p > 1) return null;
+    } else {
+      let a = (-1 - p) / d;
+      let b = (1 - p) / d;
+      if (a > b) [a, b] = [b, a];
+      t0 = Math.max(t0, a);
+      t1 = Math.min(t1, b);
+    }
+  }
+  return t1 > t0 ? [t0, t1] : null;
+}
+
+const smoothstep = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+
+/** Fold `i` of `k` progresses within its own slice of the animation. */
+/** Distance from a crease (sheet units) over which relief flattens to 0. */
+const RELIEF_TAPER = 0.12;
+
+function foldProgress(amount, i, k) {
+  if (amount >= 1) return 1;
+  const len = Math.min(1, 2 / (k + 1));
+  const start = k > 1 ? (i * (1 - len)) / (k - 1) : 0;
+  return smoothstep((amount - start) / len);
+}
+
+function rotateAbout(out, idx, ox, oy, oz, kx, ky, kz, cos, sin) {
+  const vx = out[idx] - ox;
+  const vy = out[idx + 1] - oy;
+  const vz = out[idx + 2] - oz;
+  const dot = kx * vx + ky * vy + kz * vz;
+  const cx = ky * vz - kz * vy;
+  const cy = kz * vx - kx * vz;
+  const cz = kx * vy - ky * vx;
+  out[idx] = ox + vx * cos + cx * sin + kx * dot * (1 - cos);
+  out[idx + 1] = oy + vy * cos + cy * sin + ky * dot * (1 - cos);
+  out[idx + 2] = oz + vz * cos + cz * sin + kz * dot * (1 - cos);
+}
+
+const depthFolding = {
+  id: 'fold',
+  label: 'Fold',
+  _cache: new WeakMap(),
+
+  /**
+   * Creases for the given depth values, strongest first.
+   * Each: { nx, ny, rho, flapSign, mountain, weight, chord: [t0, t1] }
+   */
+  folds(values, width, height, params) {
+    if (!values) return [];
+    const weights = params.inkWeights ?? null;
+    let entry = this._cache.get(values);
+    if (!entry || entry.weights !== weights) {
+      entry = { weights, cands: scoreLines(values, width, height, weights) };
+      this._cache.set(values, entry);
+    }
+    const cands = entry.cands;
+    if (!cands.length) return [];
+    const best = cands[0].score;
+    const picked = [];
+    for (const c of cands) {
+      if (picked.length >= params.foldCount) break;
+      if (c.score < best * MIN_RELATIVE_SCORE) break;
+      if (picked.some((p) => conflicts(p, c))) continue;
+      picked.push(c);
+    }
+    return picked.map((c) => {
+      // The flap is the smaller side of the sheet.
+      const flapSign = c.below < 0.5 ? -1 : 1;
+      const meanFlap = flapSign < 0 ? c.meanBelow : c.meanAbove;
+      const meanRest = flapSign < 0 ? c.meanAbove : c.meanBelow;
+      let mountain = meanFlap >= meanRest;
+      if (params.invert) mountain = !mountain;
+      return {
+        nx: c.nx,
+        ny: c.ny,
+        rho: c.rho,
+        flapSign,
+        mountain,
+        weight: c.score / best,
+        chord: clipToSheet(c.nx, c.ny, c.rho),
+      };
+    });
+  },
+
+  apply({ base, uvs, out, values, width, height, amount, params, pointDepth }) {
+    const n = base.length / 3;
+    const relief = params.strength * amount;
+    const depthAt = (u, v) => {
+      if (!values) return 0;
+      const d = DepthField.sample(values, width, height, u, v);
+      return params.invert ? 1 - d : d;
+    };
+
+    // Relief: a displacement the flaps carry with them. The sheet is folded
+    // flat first; each point's relief is then added along its own folded
+    // normal, and it flattens toward each crease (as paper does along a fold
+    // line). Otherwise a lifted point would swing around an axis far below it
+    // inside the narrow bend, tearing filled surfaces into teeth.
+    const lift = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      out[i * 3] = base[i * 3];
+      out[i * 3 + 1] = base[i * 3 + 1];
+      out[i * 3 + 2] = 0;
+      const d = pointDepth ? (params.invert ? 1 - pointDepth[i] : pointDepth[i]) : depthAt(uvs[i * 2], uvs[i * 2 + 1]);
+      lift[i] = d * relief;
+    }
+    const addRelief = (normals) => {
+      for (let i = 0; i < n; i++) {
+        const nx = normals ? normals[i * 3] : 0;
+        const ny = normals ? normals[i * 3 + 1] : 0;
+        const nz = normals ? normals[i * 3 + 2] : 1;
+        out[i * 3] += nx * lift[i];
+        out[i * 3 + 1] += ny * lift[i];
+        out[i * 3 + 2] += nz * lift[i];
+      }
+    };
+
+    const folds = this.folds(values, width, height, params);
+    if (!folds.length) return addRelief(null);
+    for (let i = 0; i < n; i++) {
+      const x = base[i * 3];
+      const y = base[i * 3 + 1];
+      let k = 1;
+      folds.forEach((f, j) => {
+        const prog = foldProgress(amount, j, folds.length);
+        const t = Math.min(1, Math.abs(f.nx * x + f.ny * y - f.rho) / RELIEF_TAPER);
+        k = Math.min(k, 1 - prog * (1 - t * t * (3 - 2 * t)));
+      });
+      lift[i] *= k;
+    }
+    const normals = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) normals[i * 3 + 2] = 1;
+
+    // Each crease's end points are tracked through earlier folds, so later
+    // creases rotate about where they actually are on the folded sheet.
+    const trackers = new Float64Array(folds.length * 6);
+    folds.forEach((f, j) => {
+      const [t0, t1] = f.chord ?? [-1, 1];
+      const ax = f.ny;
+      const ay = -f.nx;
+      for (const [k, t] of [
+        [0, t0],
+        [1, t1],
+      ]) {
+        const x = f.nx * f.rho + ax * t;
+        const y = f.ny * f.rho + ay * t;
+        trackers[j * 6 + k * 3] = x;
+        trackers[j * 6 + k * 3 + 1] = y;
+        trackers[j * 6 + k * 3 + 2] = 0; // on the flat sheet
+      }
+    });
+
+    // angleScale < 1 when the model's reading is weak (true scale).
+    const maxAngle = ((params.foldAngle * Math.PI) / 180) * (params.angleScale ?? 1);
+    folds.forEach((f, i) => {
+      const prog = foldProgress(amount, i, folds.length);
+      const angle = maxAngle * (0.45 + 0.55 * f.weight) * prog * (f.mountain ? 1 : -1) * f.flapSign;
+      if (Math.abs(angle) < 1e-6) return;
+
+      const o = i * 6;
+      const ox = trackers[o];
+      const oy = trackers[o + 1];
+      const oz = trackers[o + 2];
+      let kx = trackers[o + 3] - ox;
+      let ky = trackers[o + 4] - oy;
+      let kz = trackers[o + 5] - oz;
+      const len = Math.hypot(kx, ky, kz);
+      if (len < 1e-9) return;
+      kx /= len;
+      ky /= len;
+      kz /= len;
+      // A crease is a narrow bend (≈1.5 grid cells) rather than a hard
+      // hinge, so it stays clean even though it does not follow mesh edges.
+      const bend = (1.5 * 2) / Math.max(8, params.resolution ?? 160);
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const flapWeight = (x, y) => {
+        const d = f.flapSign * (f.nx * x + f.ny * y - f.rho);
+        return d <= 0 ? 0 : d >= bend ? 1 : d / bend;
+      };
+      const rotate = (arr, idx, w, o = true) => {
+        if (w <= 0) return;
+        const c = w >= 1 ? cosA : Math.cos(angle * w);
+        const sn = w >= 1 ? sinA : Math.sin(angle * w);
+        // Directions (normals) turn about the axis direction only.
+        if (o) rotateAbout(arr, idx, ox, oy, oz, kx, ky, kz, c, sn);
+        else rotateAbout(arr, idx, 0, 0, 0, kx, ky, kz, c, sn);
+      };
+
+      for (let v = 0; v < n; v++) {
+        const w = flapWeight(base[v * 3], base[v * 3 + 1]);
+        rotate(out, v * 3, w);
+        rotate(normals, v * 3, w, false);
+      }
+      // Move the end points of later creases that lie on this flap.
+      for (let j = i + 1; j < folds.length; j++) {
+        const g = folds[j];
+        const [t0, t1] = g.chord ?? [-1, 1];
+        [t0, t1].forEach((t, k) => {
+          const x = g.nx * g.rho + g.ny * t;
+          const y = g.ny * g.rho - g.nx * t;
+          rotate(trackers, j * 6 + k * 3, flapWeight(x, y));
+        });
+      }
+    });
+    addRelief(normals);
+  },
+};
+
+// ---- src/spatial/translators.js
+/**
+ * Spatial translators turn a depth field into vertex positions.
+ *
+ * A translator receives the base (flat) grid and the depth values, and
+ * writes displaced positions. Register new methods here (e.g. folding,
+ * extrusion, radial wrapping) and select them via SpatialView.setTranslator.
+ *
+ * Interface:
+ *   {
+ *     id: string,
+ *     label: string,
+ *     apply({ base, uvs, out, values, width, height, amount, params }): void
+ *   }
+ *   base   Float32Array  flat positions (x, y, 0) — xyz per vertex
+ *   uvs    Float32Array  uv per vertex (u left→right, v bottom→top)
+ *   out    Float32Array  destination positions, same layout as base
+ *   values Float32Array  normalized depth (0 far … 1 near), row 0 = top
+ *   amount number        0 = flat plane, 1 = full displacement (for animation)
+ *   params { strength, invert, foldCount, foldAngle, ... }
+ *   pointDepth Float32Array | undefined  optional depth per vertex (0…1),
+ *          used instead of sampling `values` (ink-only sampling of lines)
+ *
+ * Optional: folds(values, width, height, params) → crease list, which the UI
+ * draws over the depth map.
+ */
+
+
+const heightfieldDisplacement = {
+  id: 'heightfield',
+  label: 'Displace',
+  apply({ base, uvs, out, values, width, height, amount, params, pointDepth }) {
+    const k = params.strength * amount;
+    const n = base.length / 3;
+    for (let i = 0; i < n; i++) {
+      let d = pointDepth ? pointDepth[i] : values ? DepthField.sample(values, width, height, uvs[i * 2], uvs[i * 2 + 1]) : 0;
+      // The farthest inferred point stays on the original picture plane
+      // (z = 0); nearer regions are lifted toward the viewer. Invert swaps
+      // near and far, so what the model read as background rises instead.
+      if (params.invert) d = 1 - d;
+      out[i * 3] = base[i * 3];
+      out[i * 3 + 1] = base[i * 3 + 1];
+      out[i * 3 + 2] = d * k;
+    }
+  },
+};
+
+const TRANSLATORS = [depthFolding, heightfieldDisplacement];
+
+// ---- src/drawing/DrawingCanvas.js
+/**
+ * DrawingCanvas — a square bitmap canvas with brush, eraser, fill, shapes,
+ * a Bézier pen, and undo/redo.
+ *
+ * History is stored as a list of operations (strokes, image placements,
+ * clears) and replayed on undo/redo. This keeps memory small compared with
+ * storing a full bitmap per step, while still supporting uploaded images.
+ */
+class DrawingCanvas {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ size?: number, onChange?: () => void }} [opts]
+   */
+  constructor(canvas, { size = 1024, onChange = () => {} } = {}) {
+    this.canvas = canvas;
+    this.size = size;
+    canvas.width = size;
+    canvas.height = size;
+    this.ctx = canvas.getContext('2d', { willReadFrequently: true });
+    this.onChange = onChange;
+
+    this.brushSize = 8;
+    this.color = '#000000';
+    this.tool = 'brush'; // 'brush' | 'eraser' | 'fill' | 'shape' | 'pen'
+    this.shapeKind = 'rect'; // 'line' | 'rect' | 'ellipse'
+    this.shapeFilled = false;
+    /** Shape being dragged: { x0, y0, x1, y1 } */
+    this.drag = null;
+    /** Pen path being built: { points: [{ x, y, hin, hout }] } */
+    this.pen = null;
+    this.penDrag = -1;
+    this.penCursor = null;
+
+    // Previews (shape drag, pen path) are drawn on a transparent layer on top.
+    this.overlay = document.createElement('canvas');
+    this.overlay.width = this.overlay.height = size;
+    this.overlay.className = 'draw-overlay';
+    this.overlay.style.pointerEvents = 'none';
+    canvas.insertAdjacentElement('afterend', this.overlay);
+    this.octx = this.overlay.getContext('2d');
+
+    /** @type {Array<object>} */
+    this.ops = [];
+    /** @type {Array<object>} */
+    this.redoStack = [];
+    this.current = null;
+
+    this._clearBitmap();
+    this._bindPointer();
+  }
+
+  // ---------------------------------------------------------------- public
+
+  setTool(tool) {
+    if (tool !== 'pen' && this.pen) this.finishPath();
+    this.tool = tool;
+    this._preview();
+  }
+
+  setShape(kind, filled = this.shapeFilled) {
+    this.shapeKind = kind;
+    this.shapeFilled = filled;
+  }
+
+  /** True while a pen path is being drawn (not yet committed). */
+  get pathActive() {
+    return !!this.pen;
+  }
+
+  /** Commits the pen path (open, or closed if asked); fewer than 2 points cancel it. */
+  finishPath(closed = false) {
+    const pen = this.pen;
+    this.pen = null;
+    this.penDrag = -1;
+    this._preview();
+    if (!pen || pen.points.length < 2) return;
+    this._commit({
+      type: 'path',
+      points: pen.points.map((p) => ({ ...p })),
+      closed,
+      color: this.color,
+      size: this.brushSize,
+    });
+  }
+
+  cancelPath() {
+    this.pen = null;
+    this.penDrag = -1;
+    this._preview();
+  }
+
+  removeLastPathPoint() {
+    if (!this.pen) return;
+    this.pen.points.pop();
+    if (!this.pen.points.length) this.pen = null;
+    this._preview();
+  }
+
+  setBrushSize(px) {
+    this.brushSize = px;
+  }
+
+  setColor(color) {
+    this.color = color;
+  }
+
+  canUndo() {
+    return this.ops.length > 0;
+  }
+
+  canRedo() {
+    return this.redoStack.length > 0;
+  }
+
+  undo() {
+    if (this.pen) return this.removeLastPathPoint();
+    if (!this.ops.length) return;
+    this.redoStack.push(this.ops.pop());
+    this._replay();
+    this.onChange();
+  }
+
+  redo() {
+    if (!this.redoStack.length) return;
+    const op = this.redoStack.pop();
+    this.ops.push(op);
+    this._applyOp(op);
+    this.onChange();
+  }
+
+  clear() {
+    this.cancelPath();
+    if (this.isBlank() && !this.ops.length) return;
+    this._commit({ type: 'clear' });
+  }
+
+  /**
+   * Place an image (uploaded file or generated test drawing) on the canvas,
+   * fitted inside the square with white margins so its aspect is preserved.
+   * Transparency is composited over white; colours are kept unless
+   * `grayscale` is set.
+   * @param {CanvasImageSource & { width: number, height: number }} source
+   * @param {{ grayscale?: boolean }} [opts]
+   */
+  placeImage(source, { grayscale = false } = {}) {
+    const bmp = document.createElement('canvas');
+    bmp.width = this.size;
+    bmp.height = this.size;
+    const c = bmp.getContext('2d');
+    c.fillStyle = '#fff';
+    c.fillRect(0, 0, this.size, this.size);
+    const sw = source.width;
+    const sh = source.height;
+    const scale = Math.min(this.size / sw, this.size / sh);
+    const w = sw * scale;
+    const h = sh * scale;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(source, (this.size - w) / 2, (this.size - h) / 2, w, h);
+    if (grayscale) {
+      const img = c.getImageData(0, 0, this.size, this.size);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        // Composite any transparency over white, then take luminance.
+        const a = d[i + 3] / 255;
+        const r = d[i] * a + 255 * (1 - a);
+        const g = d[i + 1] * a + 255 * (1 - a);
+        const b = d[i + 2] * a + 255 * (1 - a);
+        const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        d[i] = d[i + 1] = d[i + 2] = y;
+        d[i + 3] = 255;
+      }
+      c.putImageData(img, 0, 0);
+    }
+    this._commit({ type: 'image', bitmap: bmp });
+  }
+
+  /**
+   * Flood-fills the region under (x, y) with the current colour.
+   * Pixels within `tolerance` (RGB distance) of the clicked colour belong to
+   * the region. The fill also spreads 2 px beyond it, darkening only (per
+   * channel minimum), so anti-aliased line edges don't leave a white halo and
+   * the lines themselves stay on top.
+   * Stored in history as a full bitmap, so undo/redo is exact.
+   * @returns {boolean} whether anything changed
+   */
+  fill(x, y, { tolerance = 70, spread = 2 } = {}) {
+    const S = this.size;
+    x = Math.floor(x);
+    y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= S || y >= S) return false;
+    const img = this.ctx.getImageData(0, 0, S, S);
+    const d = img.data;
+    const c = this._parseColor(this.color);
+    const seed = (y * S + x) * 4;
+    const sr = d[seed];
+    const sg = d[seed + 1];
+    const sb = d[seed + 2];
+    if (Math.abs(sr - c[0]) + Math.abs(sg - c[1]) + Math.abs(sb - c[2]) < 6) return false;
+    const tol2 = tolerance * tolerance;
+    const similar = (i) => {
+      const dr = d[i * 4] - sr;
+      const dg = d[i * 4 + 1] - sg;
+      const db = d[i * 4 + 2] - sb;
+      return dr * dr + dg * dg + db * db <= tol2;
+    };
+
+    // Scanline flood fill.
+    const region = new Uint8Array(S * S);
+    const stack = [y * S + x];
+    region[y * S + x] = 1;
+    while (stack.length) {
+      const p = stack.pop();
+      const py = Math.floor(p / S);
+      let lx = p % S;
+      let rx = lx;
+      while (lx > 0 && !region[py * S + lx - 1] && similar(py * S + lx - 1)) region[py * S + --lx] = 1;
+      while (rx < S - 1 && !region[py * S + rx + 1] && similar(py * S + rx + 1)) region[py * S + ++rx] = 1;
+      for (const ny of [py - 1, py + 1]) {
+        if (ny < 0 || ny >= S) continue;
+        for (let qx = lx; qx <= rx; qx++) {
+          const q = ny * S + qx;
+          if (!region[q] && similar(q)) {
+            region[q] = 1;
+            stack.push(q);
+          }
+        }
+      }
+    }
+
+    // Paint the region; darken-only in a thin ring around it.
+    const ring = new Uint8Array(S * S);
+    for (let p = 0; p < region.length; p++) {
+      if (!region[p]) continue;
+      const px = p % S;
+      const py = (p - px) / S;
+      for (let dy = -spread; dy <= spread; dy++) {
+        const yy = py + dy;
+        if (yy < 0 || yy >= S) continue;
+        for (let dx = -spread; dx <= spread; dx++) {
+          const xx = px + dx;
+          if (xx >= 0 && xx < S && !region[yy * S + xx]) ring[yy * S + xx] = 1;
+        }
+      }
+    }
+    for (let p = 0; p < region.length; p++) {
+      const o = p * 4;
+      if (region[p]) {
+        d[o] = c[0];
+        d[o + 1] = c[1];
+        d[o + 2] = c[2];
+      } else if (ring[p]) {
+        d[o] = Math.min(d[o], c[0]);
+        d[o + 1] = Math.min(d[o + 1], c[1]);
+        d[o + 2] = Math.min(d[o + 2], c[2]);
+      } else continue;
+      d[o + 3] = 255;
+    }
+
+    const bmp = document.createElement('canvas');
+    bmp.width = bmp.height = S;
+    bmp.getContext('2d').putImageData(img, 0, 0);
+    this._commit({ type: 'image', bitmap: bmp });
+    return true;
+  }
+
+  _parseColor(hex) {
+    const h = hex.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  }
+
+  /** True when every pixel is (near) white. */
+  isBlank(threshold = 250) {
+    const d = this.ctx.getImageData(0, 0, this.size, this.size).data;
+    for (let i = 0; i < d.length; i += 16) {
+      if (d[i] < threshold || d[i + 1] < threshold || d[i + 2] < threshold) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Returns an independent copy of the current drawing at the requested size.
+   * The same snapshot is used for inference and for the 3D texture, which
+   * guarantees that depth map and texture are aligned pixel-for-pixel.
+   */
+  snapshot(size = this.size) {
+    const out = document.createElement('canvas');
+    out.width = size;
+    out.height = size;
+    const c = out.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(this.canvas, 0, 0, size, size);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  _commit(op) {
+    this.ops.push(op);
+    this.redoStack.length = 0;
+    this._applyOp(op);
+    this.onChange();
+  }
+
+  _clearBitmap() {
+    this.ctx.fillStyle = '#fff';
+    this.ctx.fillRect(0, 0, this.size, this.size);
+  }
+
+  _replay() {
+    // Find the most recent op that fully replaces the canvas; start there.
+    let start = 0;
+    for (let i = this.ops.length - 1; i >= 0; i--) {
+      if (this.ops[i].type === 'clear' || this.ops[i].type === 'image') {
+        start = i;
+        break;
+      }
+    }
+    this._clearBitmap();
+    for (let i = start; i < this.ops.length; i++) this._applyOp(this.ops[i]);
+  }
+
+  _applyOp(op) {
+    const ctx = this.ctx;
+    if (op.type === 'clear') {
+      this._clearBitmap();
+    } else if (op.type === 'image') {
+      ctx.drawImage(op.bitmap, 0, 0);
+    } else if (op.type === 'stroke') {
+      this._drawStroke(op, 0);
+    } else if (op.type === 'shape') {
+      this._drawShape(ctx, op);
+    } else if (op.type === 'path') {
+      this._drawPath(ctx, op.points, op.closed, op.color, op.size);
+    }
+  }
+
+  /** Line / rectangle / ellipse between two corners. */
+  _drawShape(ctx, op) {
+    const { kind, x0, y0, x1, y1 } = op;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = op.color;
+    ctx.lineWidth = op.size;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = kind === 'rect' ? 'miter' : 'round';
+    ctx.beginPath();
+    if (kind === 'line') {
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    } else {
+      if (kind === 'rect') ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      else ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
+      if (op.filled) ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Cubic Bézier path through anchors; hin/hout are the handles (or null). */
+  _tracePath(ctx, pts, closed) {
+    ctx.moveTo(pts[0].x, pts[0].y);
+    const seg = (a, b) => {
+      const c1 = a.hout ?? a;
+      const c2 = b.hin ?? b;
+      ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, b.x, b.y);
+    };
+    for (let i = 1; i < pts.length; i++) seg(pts[i - 1], pts[i]);
+    if (closed && pts.length > 2) {
+      seg(pts[pts.length - 1], pts[0]);
+      ctx.closePath();
+    }
+  }
+
+  _drawPath(ctx, pts, closed, color, size) {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    this._tracePath(ctx, pts, closed);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Redraws the preview layer (shape being dragged, pen path in progress). */
+  _preview() {
+    const o = this.octx;
+    o.clearRect(0, 0, this.size, this.size);
+    if (this.drag && this.tool === 'shape') {
+      this._drawShape(o, { ...this.drag, kind: this.shapeKind, filled: this.shapeFilled, color: this.color, size: this.brushSize });
+    }
+    if (!this.pen) return;
+    const pts = this.pen.points;
+    const k = this._pxScale();
+    // Path so far, plus a rubber band to the cursor.
+    const shown = this.penCursor && this.penDrag < 0 ? [...pts, { x: this.penCursor.x, y: this.penCursor.y, hin: null, hout: null }] : pts;
+    if (shown.length >= 2) this._drawPath(o, shown, false, this.color, this.brushSize);
+    // Anchors and handles.
+    o.save();
+    o.lineWidth = 1.2 * k;
+    for (const p of pts) {
+      for (const h of [p.hin, p.hout]) {
+        if (!h) continue;
+        o.strokeStyle = '#6b6b6b';
+        o.beginPath();
+        o.moveTo(p.x, p.y);
+        o.lineTo(h.x, h.y);
+        o.stroke();
+        o.fillStyle = '#fff';
+        o.beginPath();
+        o.arc(h.x, h.y, 3 * k, 0, Math.PI * 2);
+        o.fill();
+        o.stroke();
+      }
+    }
+    const near = this.penCursor && pts.length > 2 && this._near(this.penCursor, pts[0]);
+    pts.forEach((p, i) => {
+      const r = (i === 0 && near ? 6 : 4) * k;
+      o.fillStyle = i === 0 && near ? '#000' : '#fff';
+      o.strokeStyle = '#000';
+      o.fillRect(p.x - r, p.y - r, 2 * r, 2 * r);
+      o.strokeRect(p.x - r, p.y - r, 2 * r, 2 * r);
+    });
+    o.restore();
+  }
+
+  /** Canvas pixels per CSS pixel. */
+  _pxScale() {
+    const w = this.canvas.getBoundingClientRect().width || this.size;
+    return this.size / w;
+  }
+
+  _near(a, b, cssPx = 9) {
+    return Math.hypot(a.x - b.x, a.y - b.y) <= cssPx * this._pxScale();
+  }
+
+  /** Shift-constraint: 45° lines, squares and circles. */
+  _constrain(x0, y0, x1, y1, shift) {
+    if (!shift) return { x1, y1 };
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    if (this.shapeKind === 'line') {
+      const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+      const len = Math.hypot(dx, dy);
+      return { x1: x0 + Math.cos(a) * len, y1: y0 + Math.sin(a) * len };
+    }
+    const m = Math.max(Math.abs(dx), Math.abs(dy));
+    return { x1: x0 + Math.sign(dx || 1) * m, y1: y0 + Math.sign(dy || 1) * m };
+  }
+
+  /** Draws stroke points from index `from` onward (smoothed by midpoints). */
+  _drawStroke(op, from) {
+    const ctx = this.ctx;
+    const pts = op.points;
+    ctx.save();
+    ctx.strokeStyle = op.erase ? '#fff' : (op.color ?? '#000');
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = op.size;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, op.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const i0 = Math.max(1, from);
+      ctx.beginPath();
+      // Start at the midpoint before i0 so incremental segments join cleanly.
+      const a = pts[i0 - 1];
+      const prev = i0 >= 2 ? pts[i0 - 2] : a;
+      ctx.moveTo((prev.x + a.x) / 2, (prev.y + a.y) / 2);
+      for (let i = i0; i < pts.length; i++) {
+        const p = pts[i - 1];
+        const q = pts[i];
+        ctx.quadraticCurveTo(p.x, p.y, (p.x + q.x) / 2, (p.y + q.y) / 2);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _toCanvasCoords(e) {
+    const r = this.canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * this.size,
+      y: ((e.clientY - r.top) / r.height) * this.size,
+    };
+  }
+
+  _bindPointer() {
+    const el = this.canvas;
+    el.style.touchAction = 'none';
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (this.tool === 'fill') {
+        const p = this._toCanvasCoords(e);
+        this.fill(p.x, p.y);
+        return;
+      }
+      if (this.tool === 'shape') {
+        el.setPointerCapture(e.pointerId);
+        const p = this._toCanvasCoords(e);
+        this.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        this._preview();
+        return;
+      }
+      if (this.tool === 'pen') {
+        el.setPointerCapture(e.pointerId);
+        const p = this._toCanvasCoords(e);
+        const pts = this.pen?.points;
+        if (pts && pts.length > 2 && this._near(p, pts[0])) return this.finishPath(true); // close
+        if (pts && pts.length >= 2 && this._near(p, pts[pts.length - 1])) return this.finishPath(false); // finish
+        if (pts?.length && this._near(p, pts[pts.length - 1])) return; // double click on a lone point
+        if (!this.pen) this.pen = { points: [] };
+        this.pen.points.push({ x: p.x, y: p.y, hin: null, hout: null });
+        this.penDrag = this.pen.points.length - 1;
+        this.penCursor = p;
+        this._preview();
+        return;
+      }
+      el.setPointerCapture(e.pointerId);
+      this.current = {
+        type: 'stroke',
+        erase: this.tool === 'eraser',
+        color: this.color,
+        size: this.brushSize,
+        points: [this._toCanvasCoords(e)],
+      };
+      this._drawStroke(this.current, 0);
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (this.tool === 'shape' && this.drag) {
+        const p = this._toCanvasCoords(e);
+        Object.assign(this.drag, this._constrain(this.drag.x0, this.drag.y0, p.x, p.y, e.shiftKey));
+        this._preview();
+        return;
+      }
+      if (this.tool === 'pen' && this.pen) {
+        const p = this._toCanvasCoords(e);
+        this.penCursor = p;
+        if (this.penDrag >= 0) {
+          // Dragging out of a new anchor pulls symmetric handles: a smooth point.
+          const a = this.pen.points[this.penDrag];
+          if (this._near(p, a, 3)) {
+            a.hin = a.hout = null;
+          } else {
+            a.hout = { x: p.x, y: p.y };
+            a.hin = { x: 2 * a.x - p.x, y: 2 * a.y - p.y };
+          }
+        }
+        this._preview();
+        return;
+      }
+      if (!this.current) return;
+      const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      const before = this.current.points.length;
+      for (const ev of events) {
+        const p = this._toCanvasCoords(ev);
+        const last = this.current.points[this.current.points.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) >= 1) this.current.points.push(p);
+      }
+      if (this.current.points.length > before) this._drawStroke(this.current, before);
+    });
+
+    const end = () => {
+      if (this.tool === 'shape' && this.drag) {
+        const d = this.drag;
+        this.drag = null;
+        this._preview();
+        if (Math.hypot(d.x1 - d.x0, d.y1 - d.y0) < 2) return;
+        this._commit({ type: 'shape', kind: this.shapeKind, filled: this.shapeFilled, ...d, color: this.color, size: this.brushSize });
+        return;
+      }
+      if (this.tool === 'pen') {
+        this.penDrag = -1;
+        this._preview();
+        return;
+      }
+      if (!this.current) return;
+      const op = this.current;
+      this.current = null;
+      this.ops.push(op);
+      this.redoStack.length = 0;
+      // Re-render the whole stroke at once so the incremental pieces merge.
+      this._replay();
+      this.onChange();
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('pointerleave', () => {
+      if (this.tool === 'pen' && this.penDrag < 0) {
+        this.penCursor = null;
+        this._preview();
+      }
+    });
+  }
+}
+
+// ---- src/drawing/testDrawings.js
+/**
+ * Built-in test drawings. Each is generated procedurally as black ink on a
+ * white square so it can be placed on the drawing canvas, edited, and sent
+ * through the same ML depth pipeline as a hand drawing.
+ *
+ * Each entry: { id, label, draw(ctx, size) }.
+ */
+
+function seeded(seed) {
+  // Small deterministic PRNG (mulberry32) so drawings are reproducible.
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function ink(ctx, width) {
+  ctx.strokeStyle = '#000';
+  ctx.fillStyle = '#000';
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+}
+
+const ALL_TEST_DRAWINGS = [
+  {
+    id: 'circles',
+    label: 'Concentric circles',
+    draw(ctx, s) {
+      ink(ctx, s * 0.008);
+      const cx = s / 2;
+      const cy = s / 2;
+      for (let r = s * 0.04; r < s * 0.46; r += s * 0.035) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    },
+  },
+  {
+    id: 'waves',
+    label: 'Parallel waves',
+    draw(ctx, s) {
+      ink(ctx, s * 0.007);
+      const rows = 16;
+      for (let i = 0; i < rows; i++) {
+        const y0 = s * 0.08 + (i * s * 0.84) / (rows - 1);
+        ctx.beginPath();
+        for (let x = s * 0.06; x <= s * 0.94; x += 4) {
+          const y = y0 + Math.sin((x / s) * Math.PI * 4) * s * 0.025;
+          if (x === s * 0.06) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    },
+  },
+  {
+    id: 'perspective',
+    label: 'Perspective grid',
+    draw(ctx, s) {
+      ink(ctx, s * 0.004);
+      const horizon = s * 0.32;
+      const vx = s / 2;
+      // Horizon line
+      ctx.beginPath();
+      ctx.moveTo(0, horizon);
+      ctx.lineTo(s, horizon);
+      ctx.stroke();
+      // Orthogonals converging to the vanishing point
+      for (let i = -12; i <= 12; i++) {
+        const xb = vx + i * s * 0.12;
+        ctx.beginPath();
+        ctx.moveTo(vx, horizon);
+        ctx.lineTo(xb, s);
+        ctx.stroke();
+      }
+      // Transversals spaced by perspective foreshortening
+      // Equal steps in ground depth: y = horizon + h / (1 + k·d).
+      for (let k = 0; k <= 22; k++) {
+        const y = horizon + (s - horizon) / (1 + k * 0.3) - (k === 0 ? 2 : 0);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(s, y);
+        ctx.stroke();
+      }
+    },
+  },
+  {
+    id: 'shapes',
+    label: 'Overlapping shapes',
+    draw(ctx, s) {
+      ink(ctx, s * 0.008);
+      ctx.strokeRect(s * 0.12, s * 0.14, s * 0.42, s * 0.38);
+      ctx.beginPath();
+      ctx.arc(s * 0.58, s * 0.5, s * 0.24, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(s * 0.3, s * 0.88);
+      ctx.lineTo(s * 0.52, s * 0.42);
+      ctx.lineTo(s * 0.86, s * 0.84);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(s * 0.72, s * 0.24);
+      ctx.rotate(Math.PI / 7);
+      ctx.strokeRect(-s * 0.11, -s * 0.11, s * 0.22, s * 0.22);
+      ctx.restore();
+      // One filled shape to give the model a solid region to read.
+      ctx.beginPath();
+      ctx.arc(s * 0.24, s * 0.7, s * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    },
+  },
+  {
+    id: 'branching',
+    label: 'Branching lines',
+    draw(ctx, s) {
+      const rand = seeded(7);
+      ctx.strokeStyle = '#000';
+      ctx.lineCap = 'round';
+      const branch = (x, y, angle, len, width, depth) => {
+        if (depth === 0 || len < 4) return;
+        // Draw a gently curving segment.
+        const bend = (rand() - 0.5) * 0.6;
+        const mx = x + Math.cos(angle + bend) * len * 0.5;
+        const my = y + Math.sin(angle + bend) * len * 0.5;
+        const ex = x + Math.cos(angle) * len;
+        const ey = y + Math.sin(angle) * len;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.stroke();
+        const n = 2 + (rand() < 0.3 ? 1 : 0);
+        for (let i = 0; i < n; i++) {
+          const spread = 0.35 + rand() * 0.45;
+          const a = angle + (i - (n - 1) / 2) * spread + (rand() - 0.5) * 0.25;
+          branch(ex, ey, a, len * (0.66 + rand() * 0.14), Math.max(1.5, width * 0.7), depth - 1);
+        }
+      };
+      branch(s * 0.5, s * 0.97, -Math.PI / 2, s * 0.22, s * 0.022, 9);
+    },
+  },
+  {
+    id: 'checker',
+    label: 'Checkerboard',
+    draw(ctx, s) {
+      ctx.fillStyle = '#000';
+      const n = 8;
+      const m = s * 0.06;
+      const cell = (s - 2 * m) / n;
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if ((r + c) % 2 === 0) ctx.fillRect(m + c * cell, m + r * cell, cell, cell);
+        }
+      }
+    },
+  },
+];
+
+/** The tests offered in the UI. */
+const TEST_DRAWINGS = ALL_TEST_DRAWINGS.filter((d) => ['perspective', 'shapes', 'branching', 'checker'].includes(d.id));
+
+
+/** Renders a test drawing to a new canvas of the given size. */
+function renderTestDrawing(def, size = 1024) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  def.draw(ctx, size);
+  return c;
+}
+
+// ---- src/depth/DepthEstimator.js
+/**
+ * Main-thread client for the depth worker.
+ *
+ * Any object implementing { load(), estimate(canvas) → Promise<RawDepth> }
+ * can stand in for this class, so other depth models (or entirely different
+ * "spatial interpretation" methods) can be plugged in later.
+ *
+ * @typedef {{ width: number, height: number, data: Float32Array, ms: number,
+ *             device: string, dtype: string, model: string }} RawDepth
+ */
+
+const DEPTH_MODELS = [
+  { id: 'onnx-community/depth-anything-v2-small', label: 'Depth Anything V2 Small' },
+  { id: 'onnx-community/depth-anything-v2-base', label: 'Depth Anything V2 Base (~200–400 MB)' },
+  { id: 'Xenova/dpt-hybrid-midas', label: 'MiDaS DPT-Hybrid (~270–530 MB)' },
+];
+
+/** Size the drawing is resampled to before inference (DPT patch size is 14). */
+const INFERENCE_SIZE = 518;
+
+class DepthEstimator {
+  constructor({ model = DEPTH_MODELS[0].id, device = 'auto', dtype = 'auto', onProgress = () => {} } = {}) {
+    this.model = model;
+    this.device = device;
+    this.dtype = dtype;
+    this.onProgress = onProgress;
+    this.worker = null;
+    this.pending = new Map();
+    this.nextId = 1;
+    this.ready = null; // Promise resolved with backend info
+    this.info = null;
+  }
+
+  _spawn() {
+    this.worker = new Worker(URL.createObjectURL(new Blob([document.getElementById('depth-worker-src').textContent], { type: 'text/javascript' })));
+    this.worker.addEventListener('message', (e) => {
+      const msg = e.data;
+      if (msg.type === 'progress') {
+        this.onProgress(msg);
+        return;
+      }
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      if (msg.type === 'error') p.reject(new Error(msg.message));
+      else p.resolve(msg);
+    });
+    this.worker.addEventListener('error', (e) => {
+      const err = new Error(e.message || 'Depth worker crashed');
+      for (const p of this.pending.values()) p.reject(err);
+      this.pending.clear();
+      this.ready = null;
+      this.worker = null;
+    });
+  }
+
+  _send(msg, transfer = []) {
+    if (!this.worker) this._spawn();
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.worker.postMessage({ ...msg, id }, transfer);
+    });
+  }
+
+  /** Loads (or reloads) the model. Safe to call repeatedly. */
+  load({ model = this.model, device = this.device, dtype = this.dtype } = {}) {
+    const changed = model !== this.model || device !== this.device || dtype !== this.dtype;
+    if (this.ready && !changed) return this.ready;
+    Object.assign(this, { model, device, dtype });
+    this.ready = this._send({ type: 'load', model, device, dtype })
+      .then((info) => (this.info = info))
+      .catch((err) => {
+        this.ready = null;
+        throw err;
+      });
+    return this.ready;
+  }
+
+  /**
+   * @param {HTMLCanvasElement} canvas square drawing at INFERENCE_SIZE
+   * @returns {Promise<RawDepth>}
+   */
+  async estimate(canvas) {
+    await this.load();
+    const { width, height } = canvas;
+    const rgba = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    const buf = rgba.buffer.slice(0);
+    const res = await this._send({ type: 'estimate', width, height, rgba: buf }, [buf]);
+    return { ...res, data: new Float32Array(res.depth) };
+  }
+}
+
+// ---- src/depth/reading.js
+/**
+ * readDepth — runs the depth model on a drawing, with two optional input
+ * preparations. Both keep the model as the only source of depth:
+ *
+ * frame       The drawing is cropped to its ink (plus a margin) before
+ *             inference, so the lines fill the model's view instead of being
+ *             a small mark on a large empty page. The prediction is placed
+ *             back into the full frame; paper outside the crop is set to the
+ *             farthest value seen inside it.
+ *
+ * removeBias  The model is also run on a blank white page. On empty paper
+ *             these models predict a bowl (centre far, edges near). That
+ *             blank-page prediction is fitted (scale + offset, least squares
+ *             over paper pixels away from the ink) to the drawing's
+ *             prediction and subtracted, leaving what the lines themselves
+ *             change in the model's reading.
+ */
+
+
+/** Square crop around the ink (with margin), in snapshot pixels; null if blank. */
+function inkFrame(canvas, { margin = 0.12, minSize = 0.3 } = {}) {
+  const S = canvas.width;
+  const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, S, S).data;
+  let x0 = S;
+  let y0 = S;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4;
+      if (isInk(d[i], d[i + 1], d[i + 2])) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  let size = Math.max(x1 - x0, y1 - y0) * (1 + 2 * margin);
+  size = Math.min(S, Math.max(size, S * minSize));
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  const left = Math.min(Math.max(cx - size / 2, 0), S - size);
+  const top = Math.min(Math.max(cy - size / 2, 0), S - size);
+  return { left, top, size, full: S };
+}
+
+function render(source, rect, size = INFERENCE_SIZE) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.imageSmoothingQuality = 'high';
+  if (source) ctx.drawImage(source, rect.left, rect.top, rect.size, rect.size, 0, 0, size, size);
+  return c;
+}
+
+/** Paper pixels: not ink and at least `r` px away from any ink. */
+function paperMask(canvas, r = 6) {
+  const S = canvas.width;
+  const d = canvas.getContext('2d').getImageData(0, 0, S, S).data;
+  const ink = new Uint8Array(S * S);
+  for (let i = 0; i < ink.length; i++) ink[i] = isInk(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) ? 1 : 0;
+  // Separable box dilation.
+  const tmp = new Uint8Array(S * S);
+  for (let y = 0; y < S; y++) {
+    let run = 0;
+    for (let x = -r; x < S; x++) {
+      if (x + r < S) run += ink[y * S + x + r];
+      if (x - r - 1 >= 0) run -= ink[y * S + x - r - 1];
+      if (x >= 0) tmp[y * S + x] = run > 0 ? 1 : 0;
+    }
+  }
+  const paper = new Uint8Array(S * S);
+  for (let x = 0; x < S; x++) {
+    let run = 0;
+    for (let y = -r; y < S; y++) {
+      if (y + r < S) run += tmp[(y + r) * S + x];
+      if (y - r - 1 >= 0) run -= tmp[(y - r - 1) * S + x];
+      if (y >= 0) paper[y * S + x] = run > 0 ? 0 : 1;
+    }
+  }
+  return paper;
+}
+
+/** Subtracts the least-squares fit (a·base + b) of `base` to `d`, fitted on `mask`. */
+function subtractFit(d, base, mask) {
+  let n = 0;
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (!mask[i]) continue;
+    n++;
+    sx += base[i];
+    sy += d[i];
+    sxx += base[i] * base[i];
+    sxy += base[i] * d[i];
+  }
+  if (n < 100) return { data: d, a: 0, b: 0 };
+  const den = n * sxx - sx * sx;
+  const a = Math.abs(den) > 1e-12 ? (n * sxy - sx * sy) / den : 0;
+  const b = (sy - a * sx) / n;
+  return { data: Float32Array.from(d, (v, i) => v - (a * base[i] + b)), a, b };
+}
+
+/** Places a depth map of the crop back into a full-frame grid. */
+function embed(data, w, h, rect, out = INFERENCE_SIZE) {
+  let far = Infinity;
+  for (const v of data) if (v < far) far = v;
+  const res = new Float32Array(out * out).fill(far);
+  const scale = rect.full / out;
+  for (let y = 0; y < out; y++) {
+    const sy = ((y + 0.5) * scale - rect.top) / rect.size;
+    if (sy < 0 || sy > 1) continue;
+    for (let x = 0; x < out; x++) {
+      const sx = ((x + 0.5) * scale - rect.left) / rect.size;
+      if (sx < 0 || sx > 1) continue;
+      // Bilinear sample of the crop prediction.
+      const fx = Math.min(sx * w - 0.5, w - 1);
+      const fy = Math.min(sy * h - 0.5, h - 1);
+      const x0 = Math.max(0, Math.floor(fx));
+      const y0 = Math.max(0, Math.floor(fy));
+      const x1 = Math.min(x0 + 1, w - 1);
+      const y1 = Math.min(y0 + 1, h - 1);
+      const tx = Math.max(0, fx - x0);
+      const ty = Math.max(0, fy - y0);
+      res[y * out + x] =
+        (data[y0 * w + x0] * (1 - tx) + data[y0 * w + x1] * tx) * (1 - ty) +
+        (data[y1 * w + x0] * (1 - tx) + data[y1 * w + x1] * tx) * ty;
+    }
+  }
+  return res;
+}
+
+const baselines = new Map();
+
+/**
+ * @param {import('./DepthEstimator.js').DepthEstimator} estimator
+ * @param {HTMLCanvasElement} snapshot the drawing (square)
+ * @param {{ frame: boolean, removeBias: boolean }} options
+ */
+async function readDepth(estimator, snapshot, { frame = true, removeBias = true } = {}) {
+  const full = { left: 0, top: 0, size: snapshot.width, full: snapshot.width };
+  const rect = (frame && inkFrame(snapshot)) || full;
+  const input = render(snapshot, rect);
+  const raw = await estimator.estimate(input);
+  let data = raw.data;
+  let ms = raw.ms;
+
+  let bias = null;
+  if (removeBias) {
+    const key = `${raw.model}|${raw.device}|${raw.dtype}`;
+    if (!baselines.has(key)) {
+      const blank = await estimator.estimate(render(null, rect));
+      baselines.set(key, blank.data);
+      ms += blank.ms;
+    }
+    const fit = subtractFit(data, baselines.get(key), paperMask(input));
+    data = fit.data;
+    bias = { a: fit.a, b: fit.b };
+  }
+
+  const framed = rect !== full;
+  if (framed) data = embed(data, raw.width, raw.height, rect);
+  const size = framed ? INFERENCE_SIZE : raw.width;
+  return {
+    ...raw,
+    ms,
+    data,
+    width: size,
+    height: framed ? INFERENCE_SIZE : raw.height,
+    rawData: raw.data,
+    frame: framed ? rect : null,
+    bias,
+  };
+}
+
+// ---- src/lines/vectorize.js
+/**
+ * vectorizeDrawing — turns the black-on-white drawing into polylines so the
+ * lines themselves (not the paper) can be placed in 3D.
+ *
+ * Thin strokes  → skeleton (Zhang–Suen thinning) traced into centre lines,
+ *                 with the local stroke half-width from a distance transform.
+ * Solid regions → outlines (marching squares), e.g. filled shapes or a
+ *                 checkerboard, which have no meaningful centre line, plus a
+ *                 fill: a triangulated patch covering the region, so filled
+ *                 areas appear in 3D as coloured surfaces.
+ *
+ * Colours: ink is first grouped into up to six colours (k-means on the ink
+ * pixels), and each colour is vectorized separately, so a red line crossing a
+ * black one stays two lines, each keeping its colour.
+ *
+ * Output coordinates are sheet coordinates: X, Y ∈ [-1, 1], Y up, matching
+ * the mesh and depth-map conventions used elsewhere.
+ *
+ * @typedef {{ xy: Float32Array, radius: Float32Array, closed: boolean,
+ *             color: [number, number, number] }} Polyline
+ * radius is in sheet units; color is linear-ish RGB in 0…1 (sRGB values).
+ *
+ * @typedef {{ xy: Float32Array, tris: Uint32Array, color: [number, number, number],
+ *             cell: number }} Fill
+ * A fill is a grid patch: xy are vertex positions (sheet units), tris index
+ * into them, cell is the grid spacing in sheet units.
+ */
+
+const SIZE = 512; // working resolution
+const MAX_COLORS = 6;
+const MERGE_DIST = 48; // RGB distance under which two ink colours are one
+const MIN_COLOR_SHARE = 0.015; // colours with less of the ink are folded into others
+const MIN_SPECK = 6; // px; smaller specks are ignored
+const SOLID_RADIUS = 6; // px half-width above which ink counts as a filled region
+const OUTLINE_RADIUS = 1.2; // px radius used for outline curves
+const SPACING = 2.5; // px between resampled points
+const FILL_STEP = 4; // px grid spacing of fill patches
+
+/**
+ * @param {HTMLCanvasElement} canvas square drawing
+ * @returns {{ polylines: Polyline[], fills: Fill[], strokes: number, outlines: number, points: number }}
+ */
+function vectorizeDrawing(canvas, { size = SIZE } = {}) {
+  const { rgb, ink } = readPixels(canvas, size);
+  const layers = colorLayers(rgb, ink, size);
+
+  const toSheet = (v) => ((v + 0.5) / size) * 2 - 1;
+  const polylines = [];
+  const fills = [];
+  let strokeCount = 0;
+  let outlineCount = 0;
+  let points = 0;
+
+  for (const layer of layers) {
+    const dist = distanceTransform(layer.mask, size);
+    const { lineMask, solidMask } = splitComponents(layer.mask, dist, size);
+    const strokes = traceSkeleton(thin(lineMask, size), size).map((path) => ({
+      pts: path.map((i) => [i % size, Math.floor(i / size)]),
+      rad: path.map((i) => Math.max(0.8, dist[i])),
+      closed: path.closed === true,
+    }));
+    const outlines = marchingSquares(solidMask, size).map((pts) => ({
+      pts,
+      rad: pts.map(() => OUTLINE_RADIUS),
+      closed: true,
+    }));
+    strokeCount += strokes.length;
+    outlineCount += outlines.length;
+    const color = layer.color.map((c) => c / 255);
+
+    const fill = fillPatch(solidMask, size, FILL_STEP);
+    if (fill) {
+      for (let i = 0; i < fill.xy.length; i += 2) {
+        fill.xy[i] = toSheet(fill.xy[i]);
+        fill.xy[i + 1] = -toSheet(fill.xy[i + 1]);
+      }
+      fills.push({ ...fill, color, cell: (FILL_STEP * 2) / size });
+    }
+
+    for (const line of [...strokes, ...outlines]) {
+      const { pts, rad } = resample(smooth(line.pts, line.rad, line.closed), SPACING, line.closed);
+      if (pts.length < 2) continue;
+      const xy = new Float32Array(pts.length * 2);
+      const radius = new Float32Array(pts.length);
+      for (let i = 0; i < pts.length; i++) {
+        xy[i * 2] = toSheet(pts[i][0]);
+        xy[i * 2 + 1] = -toSheet(pts[i][1]);
+        radius[i] = (rad[i] * 2) / size;
+      }
+      polylines.push({ xy, radius, closed: line.closed, color });
+      points += pts.length;
+    }
+  }
+  return {
+    polylines,
+    fills,
+    strokes: strokeCount,
+    outlines: outlineCount,
+    points,
+    colors: layers.map((l) => l.color),
+  };
+}
+
+// ------------------------------------------------------------------ raster steps
+
+/**
+ * Triangulates a mask on a regular grid: grid nodes on or next to the mask
+ * become vertices; a cell with all four corners inside gives two triangles, a cell
+ * with three gives one (so diagonal edges are not stair-stepped as much).
+ * Coordinates are returned in pixels. Null when the mask is empty.
+ */
+function fillPatch(mask, size, step) {
+  const n = Math.floor((size - 1) / step) + 1;
+  const h = step >> 1;
+  const id = new Int32Array(n * n).fill(-1);
+  const xy = [];
+  for (let gy = 0; gy < n; gy++) {
+    for (let gx = 0; gx < n; gx++) {
+      const x = gx * step;
+      const y = gy * step;
+      // A node counts if any of the region lies within half a cell of it, so
+      // the surface reaches the region's edge (and its outline) instead of
+      // stopping up to a cell short of it.
+      let hit = false;
+      for (let yy = Math.max(0, y - h); yy <= Math.min(size - 1, y + h) && !hit; yy++) {
+        for (let xx = Math.max(0, x - h); xx <= Math.min(size - 1, x + h); xx++) {
+          if (mask[yy * size + xx]) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) {
+        id[gy * n + gx] = xy.length / 2;
+        xy.push(x, y);
+      }
+    }
+  }
+  if (!xy.length) return null;
+  const tris = [];
+  for (let gy = 0; gy < n - 1; gy++) {
+    for (let gx = 0; gx < n - 1; gx++) {
+      const a = id[gy * n + gx];
+      const b = id[gy * n + gx + 1];
+      const c = id[(gy + 1) * n + gx];
+      const d = id[(gy + 1) * n + gx + 1];
+      const k = (a >= 0) + (b >= 0) + (c >= 0) + (d >= 0);
+      if (k === 4) tris.push(a, c, b, b, c, d);
+      else if (k === 3) {
+        const q = [a, b, d, c].filter((v) => v >= 0); // keep winding order
+        tris.push(q[0], q[2], q[1]);
+      }
+    }
+  }
+  if (!tris.length) return null;
+  return { xy: Float32Array.from(xy), tris: Uint32Array.from(tris) };
+}
+
+function readPixels(canvas, size) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(canvas, 0, 0, size, size);
+  const d = ctx.getImageData(0, 0, size, size).data;
+  const rgb = new Uint8Array(size * size * 3);
+  const ink = new Uint8Array(size * size);
+  for (let i = 0; i < ink.length; i++) {
+    rgb[i * 3] = d[i * 4];
+    rgb[i * 3 + 1] = d[i * 4 + 1];
+    rgb[i * 3 + 2] = d[i * 4 + 2];
+    ink[i] = isInk(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) ? 1 : 0;
+  }
+  // Clear the 1-px border so tracing never runs off the grid.
+  for (let i = 0; i < size; i++) ink[i] = ink[(size - 1) * size + i] = ink[i * size] = ink[i * size + size - 1] = 0;
+  return { rgb, ink };
+}
+
+/**
+ * Groups ink pixels by colour. Centres come from k-means++ on "core" ink
+ * pixels (all four neighbours are ink), so anti-aliased edges — blends of ink
+ * and paper — do not become colours of their own. Every ink pixel then takes
+ * its nearest centre, and two 3×3 majority passes absorb leftover edge halos.
+ * @returns {{ color: number[], mask: Uint8Array }[]}
+ */
+function colorLayers(rgb, ink, size) {
+  const core = [];
+  const all = [];
+  for (let i = 0; i < ink.length; i++) {
+    if (!ink[i]) continue;
+    all.push(i);
+    if (ink[i - 1] && ink[i + 1] && ink[i - size] && ink[i + size]) core.push(i);
+  }
+  if (!all.length) return [];
+  let pool = core.length >= 50 ? core : all;
+  if (pool.length > 20000) {
+    const step = pool.length / 20000;
+    pool = Array.from({ length: 20000 }, (_, k) => pool[Math.floor(k * step)]);
+  }
+  const col = (i) => [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]];
+  const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+
+  // k-means++ seeding (deterministic: farthest point each time).
+  const samples = pool.map(col);
+  const centres = [samples[0]];
+  while (centres.length < MAX_COLORS) {
+    let best = -1;
+    let bestD = MERGE_DIST * MERGE_DIST;
+    for (let s = 0; s < samples.length; s++) {
+      let m = Infinity;
+      for (const c of centres) m = Math.min(m, d2(samples[s], c));
+      if (m > bestD) {
+        bestD = m;
+        best = s;
+      }
+    }
+    if (best < 0) break;
+    centres.push(samples[best]);
+  }
+  for (let iter = 0; iter < 8; iter++) {
+    const acc = centres.map(() => [0, 0, 0, 0]);
+    for (const s of samples) {
+      let k = 0;
+      for (let c = 1; c < centres.length; c++) if (d2(s, centres[c]) < d2(s, centres[k])) k = c;
+      acc[k][0] += s[0];
+      acc[k][1] += s[1];
+      acc[k][2] += s[2];
+      acc[k][3]++;
+    }
+    for (let c = 0; c < centres.length; c++) if (acc[c][3]) centres[c] = [acc[c][0] / acc[c][3], acc[c][1] / acc[c][3], acc[c][2] / acc[c][3]];
+  }
+  // Merge near-identical centres; drop colours with a negligible share.
+  const counts = centres.map(() => 0);
+  for (const s of samples) {
+    let k = 0;
+    for (let c = 1; c < centres.length; c++) if (d2(s, centres[c]) < d2(s, centres[k])) k = c;
+    counts[k]++;
+  }
+  let kept = centres
+    .map((c, k) => ({ c, n: counts[k] }))
+    .filter((e) => e.n >= samples.length * MIN_COLOR_SHARE)
+    .sort((a, b) => b.n - a.n);
+  const merged = [];
+  for (const e of kept) {
+    const twin = merged.find((m) => d2(m.c, e.c) < MERGE_DIST * MERGE_DIST);
+    if (twin) {
+      const n = twin.n + e.n;
+      twin.c = twin.c.map((v, j) => (v * twin.n + e.c[j] * e.n) / n);
+      twin.n = n;
+    } else merged.push({ ...e });
+  }
+  if (!merged.length) merged.push({ c: [0, 0, 0], n: 1 });
+
+  // Assign every ink pixel, then smooth labels with 3×3 majority votes.
+  // A pixel is compared with each colour as a blend of that colour and white
+  // paper (what an anti-aliased edge is): mid grey at a black line's edge is
+  // nearer to red than to black in plain RGB, but it is exactly half black.
+  const mixDist = (p, c) => {
+    const ux = c[0] - 255;
+    const uy = c[1] - 255;
+    const uz = c[2] - 255;
+    const vx = p[0] - 255;
+    const vy = p[1] - 255;
+    const vz = p[2] - 255;
+    const uu = ux * ux + uy * uy + uz * uz || 1;
+    const a = Math.min(1, Math.max(0, (ux * vx + uy * vy + uz * vz) / uu));
+    // Small preference for full strength, so grey ink (itself a blend of
+    // black and white) stays grey rather than "half black".
+    return (vx - a * ux) ** 2 + (vy - a * uy) ** 2 + (vz - a * uz) ** 2 + 0.05 * (1 - a) ** 2 * uu;
+  };
+  let label = new Int8Array(ink.length).fill(-1);
+  for (const i of all) {
+    const p = col(i);
+    let k = 0;
+    let best = mixDist(p, merged[0].c);
+    for (let c = 1; c < merged.length; c++) {
+      const d = mixDist(p, merged[c].c);
+      if (d < best) {
+        best = d;
+        k = c;
+      }
+    }
+    label[i] = k;
+  }
+  if (merged.length > 1) {
+    for (let pass = 0; pass < 2; pass++) {
+      const next = Int8Array.from(label);
+      const votes = new Int32Array(merged.length);
+      for (const i of all) {
+        votes.fill(0);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const l = label[i + dy * size + dx];
+          if (l >= 0) votes[l]++;
+        }
+        let k = label[i];
+        for (let c = 0; c < votes.length; c++) if (votes[c] > votes[k]) k = c;
+        next[i] = k;
+      }
+      label = next;
+    }
+  }
+  return merged.map((m, k) => {
+    const mask = new Uint8Array(ink.length);
+    for (const i of all) if (label[i] === k) mask[i] = 1;
+    return { color: m.c.map((v) => Math.round(v)), mask };
+  });
+}
+
+/** Two-pass chamfer distance (1, √2) from each ink pixel to the nearest background. */
+function distanceTransform(mask, size) {
+  const D = new Float32Array(mask.length);
+  const INF = 1e9;
+  const R2 = Math.SQRT2;
+  for (let i = 0; i < mask.length; i++) D[i] = mask[i] ? INF : 0;
+  for (let y = 1; y < size - 1; y++) {
+    for (let x = 1; x < size - 1; x++) {
+      const i = y * size + x;
+      if (!D[i]) continue;
+      D[i] = Math.min(D[i], D[i - 1] + 1, D[i - size] + 1, D[i - size - 1] + R2, D[i - size + 1] + R2);
+    }
+  }
+  for (let y = size - 2; y >= 1; y--) {
+    for (let x = size - 2; x >= 1; x--) {
+      const i = y * size + x;
+      if (!D[i]) continue;
+      D[i] = Math.min(D[i], D[i + 1] + 1, D[i + size] + 1, D[i + size + 1] + R2, D[i + size - 1] + R2);
+    }
+  }
+  return D;
+}
+
+/** Labels 8-connected components; returns separate masks for strokes and solid regions. */
+function splitComponents(mask, dist, size) {
+  const label = new Int32Array(mask.length).fill(-1);
+  const lineMask = new Uint8Array(mask.length);
+  const solidMask = new Uint8Array(mask.length);
+  const stack = [];
+  const members = [];
+  for (let s = 0; s < mask.length; s++) {
+    if (!mask[s] || label[s] >= 0) continue;
+    members.length = 0;
+    stack.push(s);
+    label[s] = s;
+    let thick = 0;
+    while (stack.length) {
+      const i = stack.pop();
+      members.push(i);
+      if (dist[i] > SOLID_RADIUS) thick++;
+      const x = i % size;
+      const y = (i - x) / size;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+          const j = yy * size + xx;
+          if (mask[j] && label[j] < 0) {
+            label[j] = s;
+            stack.push(j);
+          }
+        }
+      }
+    }
+    if (members.length < MIN_SPECK) continue;
+    const solid = thick > members.length * 0.25;
+    const target = solid ? solidMask : lineMask;
+    for (const i of members) target[i] = 1;
+  }
+  return { lineMask, solidMask };
+}
+
+/** Zhang–Suen thinning. */
+function thin(mask, size) {
+  const m = Uint8Array.from(mask);
+  const del = [];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let pass = 0; pass < 2; pass++) {
+      del.length = 0;
+      for (let y = 1; y < size - 1; y++) {
+        for (let x = 1; x < size - 1; x++) {
+          const i = y * size + x;
+          if (!m[i]) continue;
+          const p2 = m[i - size];
+          const p3 = m[i - size + 1];
+          const p4 = m[i + 1];
+          const p5 = m[i + size + 1];
+          const p6 = m[i + size];
+          const p7 = m[i + size - 1];
+          const p8 = m[i - 1];
+          const p9 = m[i - size - 1];
+          const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+          if (B < 2 || B > 6) continue;
+          const A =
+            (!p2 && p3) + (!p3 && p4) + (!p4 && p5) + (!p5 && p6) + (!p6 && p7) + (!p7 && p8) + (!p8 && p9) + (!p9 && p2);
+          if (A !== 1) continue;
+          if (pass === 0 ? p2 * p4 * p6 || p4 * p6 * p8 : p2 * p4 * p8 || p2 * p6 * p8) continue;
+          del.push(i);
+        }
+      }
+      for (const i of del) m[i] = 0;
+      if (del.length) changed = true;
+    }
+  }
+  return m;
+}
+
+/**
+ * Skeleton neighbours without redundant diagonal links: a diagonal counts
+ * only if neither of the two 4-neighbours that bridge it is set.
+ */
+function neighbours(m, size, i, out) {
+  out.length = 0;
+  const N = m[i - size];
+  const S = m[i + size];
+  const W = m[i - 1];
+  const E = m[i + 1];
+  if (N) out.push(i - size);
+  if (S) out.push(i + size);
+  if (W) out.push(i - 1);
+  if (E) out.push(i + 1);
+  if (m[i - size - 1] && !N && !W) out.push(i - size - 1);
+  if (m[i - size + 1] && !N && !E) out.push(i - size + 1);
+  if (m[i + size - 1] && !S && !W) out.push(i + size - 1);
+  if (m[i + size + 1] && !S && !E) out.push(i + size + 1);
+  return out;
+}
+
+/** Traces a skeleton into paths between end/junction points, plus closed loops. */
+function traceSkeleton(m, size) {
+  const deg = new Uint8Array(m.length);
+  const nb = [];
+  const pixels = [];
+  for (let i = 0; i < m.length; i++) {
+    if (!m[i]) continue;
+    deg[i] = neighbours(m, size, i, nb).length;
+    pixels.push(i);
+  }
+  const visited = new Uint8Array(m.length);
+  const edges = new Set();
+  const key = (a, b) => (a < b ? a * m.length + b : b * m.length + a);
+  const paths = [];
+  const nb2 = [];
+
+  for (const p of pixels) {
+    if (deg[p] === 2) continue;
+    if (deg[p] === 0) {
+      paths.push([p, p + 1]); // isolated dot → tiny segment
+      visited[p] = 1;
+      continue;
+    }
+    visited[p] = 1;
+    for (const q0 of [...neighbours(m, size, p, nb)]) {
+      if (edges.has(key(p, q0))) continue;
+      edges.add(key(p, q0));
+      const path = [p];
+      let prev = p;
+      let cur = q0;
+      for (;;) {
+        path.push(cur);
+        visited[cur] = 1;
+        if (deg[cur] !== 2) break;
+        const next = neighbours(m, size, cur, nb2).find((n) => n !== prev);
+        if (next === undefined || edges.has(key(cur, next))) break;
+        edges.add(key(cur, next));
+        prev = cur;
+        cur = next;
+      }
+      paths.push(path);
+    }
+  }
+  // Remaining unvisited pixels lie on closed loops.
+  for (const s of pixels) {
+    if (visited[s] || deg[s] !== 2) continue;
+    const path = [s];
+    visited[s] = 1;
+    let prev = s;
+    let cur = neighbours(m, size, s, nb)[0];
+    while (cur !== undefined && cur !== s && !visited[cur]) {
+      path.push(cur);
+      visited[cur] = 1;
+      const next = neighbours(m, size, cur, nb2).find((n) => n !== prev);
+      prev = cur;
+      cur = next;
+    }
+    path.closed = cur === s;
+    if (path.length > 2) paths.push(path);
+  }
+  // Prune short spurs (an end point hanging off a junction): thinning artefacts.
+  return paths.filter((path) => {
+    if (path.closed || path.length > 6) return true;
+    const a = deg[path[0]];
+    const b = deg[path[path.length - 1]];
+    const spur = (a === 1 && b >= 3) || (b === 1 && a >= 3);
+    return !spur;
+  });
+}
+
+/** Marching squares on a binary mask → closed contours in pixel-centre coordinates. */
+function marchingSquares(mask, size) {
+  const at = (x, y) => (x < 0 || y < 0 || x >= size || y >= size ? 0 : mask[y * size + x]);
+  // Edge ids: horizontal edge from (x,y) to (x+1,y) and vertical (x,y)→(x,y+1),
+  // with x, y ∈ [-1, size-1] shifted by +1 to stay non-negative.
+  const W = size + 1;
+  const hId = (x, y) => ((y + 1) * W + (x + 1)) * 2;
+  const vId = (x, y) => ((y + 1) * W + (x + 1)) * 2 + 1;
+  const point = (id) => {
+    const cell = id >> 1;
+    const x = (cell % W) - 1;
+    const y = Math.floor(cell / W) - 1;
+    return id & 1 ? [x, y + 0.5] : [x + 0.5, y];
+  };
+  const links = new Map();
+  const link = (a, b) => {
+    (links.get(a) ?? links.set(a, []).get(a)).push(b);
+    (links.get(b) ?? links.set(b, []).get(b)).push(a);
+  };
+  for (let y = -1; y < size; y++) {
+    for (let x = -1; x < size; x++) {
+      const tl = at(x, y);
+      const tr = at(x + 1, y);
+      const br = at(x + 1, y + 1);
+      const bl = at(x, y + 1);
+      const c = tl | (tr << 1) | (br << 2) | (bl << 3);
+      if (c === 0 || c === 15) continue;
+      const top = hId(x, y);
+      const bottom = hId(x, y + 1);
+      const left = vId(x, y);
+      const right = vId(x + 1, y);
+      switch (c) {
+        case 1: case 14: link(left, top); break;
+        case 2: case 13: link(top, right); break;
+        case 3: case 12: link(left, right); break;
+        case 4: case 11: link(right, bottom); break;
+        case 6: case 9: link(top, bottom); break;
+        case 7: case 8: link(left, bottom); break;
+        case 5: link(left, top); link(right, bottom); break;
+        case 10: link(top, right); link(left, bottom); break;
+      }
+    }
+  }
+  const used = new Set();
+  const contours = [];
+  for (const start of links.keys()) {
+    if (used.has(start)) continue;
+    const ids = [start];
+    used.add(start);
+    let prev = -1;
+    let cur = start;
+    for (;;) {
+      const next = links.get(cur).find((n) => n !== prev && !used.has(n));
+      if (next === undefined) break;
+      ids.push(next);
+      used.add(next);
+      prev = cur;
+      cur = next;
+    }
+    if (ids.length >= 8) contours.push(ids.map(point));
+  }
+  return contours;
+}
+
+// ------------------------------------------------------------------ curve steps
+
+/** Two passes of 3-point averaging (end points fixed on open curves). */
+function smooth(pts, rad, closed) {
+  let p = pts.map((v) => v.slice());
+  let r = rad.slice();
+  const n = p.length;
+  if (n < 3) return { pts: p, rad: r };
+  for (let pass = 0; pass < 2; pass++) {
+    const q = p.map((v) => v.slice());
+    const s = r.slice();
+    for (let i = 0; i < n; i++) {
+      if (!closed && (i === 0 || i === n - 1)) continue;
+      const a = p[(i - 1 + n) % n];
+      const b = p[(i + 1) % n];
+      q[i][0] = 0.25 * a[0] + 0.5 * p[i][0] + 0.25 * b[0];
+      q[i][1] = 0.25 * a[1] + 0.5 * p[i][1] + 0.25 * b[1];
+      s[i] = 0.25 * r[(i - 1 + n) % n] + 0.5 * r[i] + 0.25 * r[(i + 1) % n];
+    }
+    p = q;
+    r = s;
+  }
+  return { pts: p, rad: r };
+}
+
+/** Resamples a curve at roughly even arc-length spacing. */
+function resample({ pts, rad }, spacing, closed) {
+  const src = closed ? [...pts, pts[0]] : pts;
+  const srad = closed ? [...rad, rad[0]] : rad;
+  let total = 0;
+  const cum = [0];
+  for (let i = 1; i < src.length; i++) {
+    total += Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1]);
+    cum.push(total);
+  }
+  if (total < 1e-6) return { pts: [src[0], [src[0][0] + 0.5, src[0][1]]], rad: [srad[0], srad[0]] };
+  const count = Math.max(2, Math.round(total / spacing) + (closed ? 0 : 1));
+  const step = total / (closed ? count : count - 1);
+  const out = [];
+  const outR = [];
+  let j = 1;
+  for (let k = 0; k < count; k++) {
+    const t = Math.min(k * step, total);
+    while (j < cum.length - 1 && cum[j] < t) j++;
+    const seg = cum[j] - cum[j - 1] || 1;
+    const f = (t - cum[j - 1]) / seg;
+    out.push([src[j - 1][0] + (src[j][0] - src[j - 1][0]) * f, src[j - 1][1] + (src[j][1] - src[j - 1][1]) * f]);
+    outR.push(srad[j - 1] + (srad[j] - srad[j - 1]) * f);
+  }
+  return { pts: out, rad: outR };
+}
+
+// ---- src/lines/inkSampling.js
+/**
+ * Ink-only depth sampling for the lines-only form.
+ *
+ * The depth map is dense: around a line it blends the model's reading of the
+ * line with its reading of the paper next to it. Here every line point takes
+ * its depth only from ink pixels — the median of the (unsmoothed) model depth
+ * over the ink within the stroke's own width around that point. The paper
+ * never contributes.
+ *
+ * Smoothing then happens along each line (by arc length) instead of across
+ * the page, and the line depths are stretched to [0, 1] over all line points,
+ * so the full depth range is spent on differences between parts of the
+ * drawing rather than on "line vs. paper".
+ *
+ * The depth values are still the model's output; this only decides which
+ * of its pixels a line point listens to.
+ */
+
+
+/**
+ * Ink mask of `canvas` at the depth field's resolution (row 0 = top).
+ * @returns {Uint8Array}
+ */
+function inkMaskAt(canvas, width, height) {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(canvas, 0, 0, width, height);
+  const d = ctx.getImageData(0, 0, width, height).data;
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) mask[i] = isInk(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) ? 1 : 0;
+  return mask;
+}
+
+/**
+ * Depth per line point, in [0, 1] (1 = nearest), or null for a flat field.
+ * @param {{ base: Float32Array, uvs: Float32Array, radius: Float32Array,
+ *           lines: { start: number, n: number, closed: boolean }[], count: number }} form
+ * @param {Float32Array} values normalized (unsmoothed) model depth
+ * @param {Uint8Array} mask ink mask, same size as values
+ * @param {number} sigma smoothing along the line, in sheet units (sheet is 2 wide)
+ */
+function inkDepths(form, values, width, height, mask, sigma, stretch = true) {
+  if (!values || !form.count) return null;
+  const out = new Float32Array(form.count);
+  const buf = [];
+  const pxPerUnit = width / 2;
+
+  for (let i = 0; i < form.count; i++) {
+    const u = form.uvs[i * 2];
+    const v = form.uvs[i * 2 + 1];
+    const cx = u * (width - 1);
+    const cy = (1 - v) * (height - 1);
+    // Stroke half-width in field pixels, plus a pixel of slack.
+    const r = Math.min(10, Math.max(1.5, form.radius[i] * pxPerUnit + 1));
+    const r2 = r * r;
+    buf.length = 0;
+    const x0 = Math.max(0, Math.floor(cx - r));
+    const x1 = Math.min(width - 1, Math.ceil(cx + r));
+    const y0 = Math.max(0, Math.floor(cy - r));
+    const y1 = Math.min(height - 1, Math.ceil(cy + r));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        const p = y * width + x;
+        if (mask[p]) buf.push(values[p]);
+      }
+    }
+    if (buf.length) {
+      buf.sort((a, b) => a - b);
+      const m = buf.length >> 1;
+      out[i] = buf.length % 2 ? buf[m] : (buf[m - 1] + buf[m]) / 2;
+    } else {
+      out[i] = DepthField.sample(values, width, height, u, v);
+    }
+  }
+
+  if (sigma > 1e-4) smoothAlongLines(form, out, sigma);
+
+  if (!stretch) return out;
+  // Spend the whole range on the lines.
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] < lo) lo = out[i];
+    if (out[i] > hi) hi = out[i];
+  }
+  if (hi - lo < 1e-6) return out.fill(0.5);
+  const k = 1 / (hi - lo);
+  for (let i = 0; i < out.length; i++) out[i] = (out[i] - lo) * k;
+  return out;
+}
+
+/** Gaussian smoothing of per-point values along each line (by arc length). */
+function smoothAlongLines(form, vals, sigma) {
+  const { base } = form;
+  for (const { start, n, closed } of form.lines) {
+    if (n < 3) continue;
+    let len = 0;
+    for (let j = 1; j < n; j++) {
+      const a = start + j - 1;
+      const b = start + j;
+      len += Math.hypot(base[b * 3] - base[a * 3], base[b * 3 + 1] - base[a * 3 + 1]);
+    }
+    const step = len / (n - 1) || 1e-3;
+    const s = sigma / step; // in points
+    if (s < 0.3) continue;
+    const R = Math.min(Math.ceil(s * 3), closed ? (n >> 1) - 1 : n - 1);
+    if (R < 1) continue;
+    const w = new Float64Array(R + 1);
+    for (let t = 0; t <= R; t++) w[t] = Math.exp(-(t * t) / (2 * s * s));
+    const src = vals.slice(start, start + n);
+    for (let j = 0; j < n; j++) {
+      let acc = 0;
+      let ws = 0;
+      for (let t = -R; t <= R; t++) {
+        let q = j + t;
+        if (closed) q = ((q % n) + n) % n;
+        else if (q < 0 || q >= n) continue; // open ends: renormalize, no mirroring
+        acc += src[q] * w[Math.abs(t)];
+        ws += w[Math.abs(t)];
+      }
+      vals[start + j] = acc / ws;
+    }
+  }
+}
+
+// ---- src/lines/LineForm.js
+/**
+ * LineForm — the drawing's lines as tubes in 3D, with no paper.
+ *
+ * Each polyline's points are moved by the active spatial translator (fold or
+ * displace) exactly like the sheet's vertices would be, but only the lines
+ * are rendered: the paper they were drawn on is gone. Tube topology is built
+ * once per drawing; positions and normals are rewritten on every update.
+ *
+ * Filled regions come along as surfaces: their grid vertices are appended
+ * after the line points, so the translator (and ink-only depth) moves them
+ * exactly like the lines, and `fillGeometry` triangulates them.
+ */
+
+const SIDES = 6;
+const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4); // sRGB → linear
+
+/**
+ * Drawn colour (sRGB 0…1) → display colour: more saturated and a little
+ * lighter for coloured ink; black, greys and white are left as they are.
+ */
+const _c = new THREE.Color();
+const _hsl = { h: 0, s: 0, l: 0 };
+function vivid([r, g, b]) {
+  _c.setRGB(r, g, b, THREE.SRGBColorSpace).getHSL(_hsl, THREE.SRGBColorSpace);
+  if (_hsl.s < 0.08) return [r, g, b];
+  const s = Math.min(1, _hsl.s * 1.25 + 0.05);
+  const l = Math.min(0.62, _hsl.l + 0.06 * (1 - Math.abs(2 * _hsl.l - 1)));
+  _c.setHSL(_hsl.h, s, l, THREE.SRGBColorSpace).getRGB(_c, THREE.SRGBColorSpace);
+  return [_c.r, _c.g, _c.b];
+}
+
+class LineForm {
+  /**
+   * @param {import('./vectorize.js').Polyline[]} polylines
+   * @param {import('./vectorize.js').Fill[]} [fills]
+   */
+  constructor(polylines, fills = []) {
+    this.lines = [];
+    let total = 0;
+    for (const p of polylines) {
+      const n = p.xy.length / 2;
+      this.lines.push({ start: total, n, closed: p.closed });
+      total += n;
+    }
+    this.lineCount = total;
+    let fillTotal = 0;
+    for (const f of fills) fillTotal += f.xy.length / 2;
+    this.fillCount = fillTotal;
+    this.fillCell = fills.length ? Math.max(...fills.map((f) => f.cell)) : 0;
+    total += fillTotal;
+    this.count = total;
+
+    // Flat input for the translator: xyz with z = 0, and uv per point.
+    this.base = new Float32Array(total * 3);
+    this.uvs = new Float32Array(total * 2);
+    this.radius = new Float32Array(total);
+    this.points = new Float32Array(total * 3);
+    let k = 0;
+    for (const p of polylines) {
+      for (let i = 0; i < p.xy.length / 2; i++, k++) {
+        const x = p.xy[i * 2];
+        const y = p.xy[i * 2 + 1];
+        this.base[k * 3] = x;
+        this.base[k * 3 + 1] = y;
+        this.uvs[k * 2] = (x + 1) / 2;
+        this.uvs[k * 2 + 1] = (y + 1) / 2;
+        this.radius[k] = p.radius[i];
+      }
+    }
+    // Fill vertices follow the line points.
+    for (const f of fills) {
+      for (let i = 0; i < f.xy.length / 2; i++, k++) {
+        const x = f.xy[i * 2];
+        const y = f.xy[i * 2 + 1];
+        this.base[k * 3] = x;
+        this.base[k * 3 + 1] = y;
+        this.uvs[k * 2] = (x + 1) / 2;
+        this.uvs[k * 2 + 1] = (y + 1) / 2;
+        this.radius[k] = f.cell; // ink-sampling window
+      }
+    }
+    this._buildFillGeometry(fills);
+    total = this.lineCount; // tubes are built for line points only
+
+    const g = new THREE.BufferGeometry();
+    const pos = new THREE.BufferAttribute(new Float32Array(total * SIDES * 3), 3);
+    const nor = new THREE.BufferAttribute(new Float32Array(total * SIDES * 3), 3);
+    pos.setUsage(THREE.DynamicDrawUsage);
+    nor.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', pos);
+    g.setAttribute('normal', nor);
+    // Each line keeps the colour it was drawn in.
+    const colors = new Float32Array(total * SIDES * 3);
+    let v = 0;
+    for (const p of polylines) {
+      const [r, gg, b] = vivid(p.color ?? [0, 0, 0]);
+      const rl = lin(r);
+      const gl = lin(gg);
+      const bl = lin(b);
+      for (let i = 0; i < (p.xy.length / 2) * SIDES; i++, v++) {
+        colors[v * 3] = rl;
+        colors[v * 3 + 1] = gl;
+        colors[v * 3 + 2] = bl;
+      }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const index = [];
+    for (const line of this.lines) {
+      const segs = line.closed ? line.n : line.n - 1;
+      for (let i = 0; i < segs; i++) {
+        const a = (line.start + i) * SIDES;
+        const b = (line.start + ((i + 1) % line.n)) * SIDES;
+        for (let s = 0; s < SIDES; s++) {
+          const s1 = (s + 1) % SIDES;
+          index.push(a + s, b + s, b + s1, a + s, b + s1, a + s1);
+        }
+      }
+      // Flat end caps for open lines (triangle fans).
+      if (!line.closed) {
+        for (const [i, flip] of [
+          [0, true],
+          [line.n - 1, false],
+        ]) {
+          const c = (line.start + i) * SIDES;
+          for (let s = 1; s < SIDES - 1; s++) {
+            if (flip) index.push(c, c + s + 1, c + s);
+            else index.push(c, c + s, c + s + 1);
+          }
+        }
+      }
+    }
+    g.setIndex(index);
+    this.geometry = g;
+  }
+
+  _buildFillGeometry(fills) {
+    const g = new THREE.BufferGeometry();
+    const pos = new THREE.BufferAttribute(new Float32Array(this.fillCount * 3), 3);
+    pos.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', pos);
+    const colors = new Float32Array(this.fillCount * 3);
+    const index = [];
+    let v = 0;
+    for (const f of fills) {
+      const [r, gg, b] = vivid(f.color ?? [0, 0, 0]).map(lin);
+      const n = f.xy.length / 2;
+      for (let i = 0; i < n; i++) {
+        colors[(v + i) * 3] = r;
+        colors[(v + i) * 3 + 1] = gg;
+        colors[(v + i) * 3 + 2] = b;
+      }
+      for (const t of f.tris) index.push(v + t);
+      v += n;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.fillIndex = Uint32Array.from(index);
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(this.fillIndex), 1));
+    this.fillGeometry = g;
+  }
+
+  /**
+   * @param {(base: Float32Array, uvs: Float32Array, out: Float32Array,
+   *          lines: { start: number, n: number, closed: boolean }[]) => void} transform
+   * @param {number} thickness radius multiplier
+   */
+  update(transform, thickness = 1) {
+    if (!this.count) return;
+    transform(this.base, this.uvs, this.points, this.lines);
+    const P = this.points;
+    const pos = this.geometry.attributes.position.array;
+    const nor = this.geometry.attributes.normal.array;
+    const T = new THREE.Vector3();
+    const N = new THREE.Vector3();
+    const B = new THREE.Vector3();
+    const prevT = new THREE.Vector3();
+    const tmp = new THREE.Vector3();
+
+    for (const line of this.lines) {
+      const { start, n, closed } = line;
+      const at = (i, v) => {
+        const j = closed ? (i + n) % n : Math.min(Math.max(i, 0), n - 1);
+        return v.set(P[(start + j) * 3], P[(start + j) * 3 + 1], P[(start + j) * 3 + 2]);
+      };
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      for (let i = 0; i < n; i++) {
+        // Tangent by central difference; keep the previous one if degenerate.
+        at(i + 1, a).sub(at(i - 1, b));
+        if (a.lengthSq() > 1e-14) T.copy(a).normalize();
+        else if (i === 0) T.set(1, 0, 0);
+
+        if (i === 0) {
+          // Any vector perpendicular to the first tangent.
+          tmp.set(Math.abs(T.x) < 0.9 ? 1 : 0, Math.abs(T.x) < 0.9 ? 0 : 1, 0);
+          N.crossVectors(T, tmp).normalize();
+        } else {
+          // Parallel transport of the frame along the curve.
+          N.addScaledVector(T, -T.dot(N));
+          if (N.lengthSq() < 1e-10) {
+            tmp.set(Math.abs(T.x) < 0.9 ? 1 : 0, Math.abs(T.x) < 0.9 ? 0 : 1, 0);
+            N.crossVectors(T, tmp);
+          }
+          N.normalize();
+        }
+        prevT.copy(T);
+        B.crossVectors(T, N);
+
+        const k = start + i;
+        const r = this.radius[k] * thickness;
+        const px = P[k * 3];
+        const py = P[k * 3 + 1];
+        const pz = P[k * 3 + 2];
+        for (let s = 0; s < SIDES; s++) {
+          const ang = (s / SIDES) * Math.PI * 2;
+          const c = Math.cos(ang);
+          const sn = Math.sin(ang);
+          const nx = N.x * c + B.x * sn;
+          const ny = N.y * c + B.y * sn;
+          const nz = N.z * c + B.z * sn;
+          const o = (k * SIDES + s) * 3;
+          pos[o] = px + nx * r;
+          pos[o + 1] = py + ny * r;
+          pos[o + 2] = pz + nz * r;
+          nor[o] = nx;
+          nor[o + 1] = ny;
+          nor[o + 2] = nz;
+        }
+      }
+    }
+    this.geometry.attributes.position.needsUpdate = true;
+    this.geometry.attributes.normal.needsUpdate = true;
+    this.geometry.computeBoundingSphere();
+
+    if (this.fillCount) {
+      const fp = this.fillGeometry.attributes.position;
+      const F = fp.array;
+      F.set(P.subarray(this.lineCount * 3, this.count * 3));
+      fp.needsUpdate = true;
+      // Where folds cross, sequential folding cuts the sheet: triangles torn
+      // far apart are left out (shown as a cut) instead of drawn as slivers.
+      const src = this.fillIndex;
+      const idx = this.fillGeometry.index;
+      const max2 = (this.fillCell * 6) ** 2;
+      const e2 = (a, b) => (F[a * 3] - F[b * 3]) ** 2 + (F[a * 3 + 1] - F[b * 3 + 1]) ** 2 + (F[a * 3 + 2] - F[b * 3 + 2]) ** 2;
+      let m = 0;
+      for (let t = 0; t < src.length; t += 3) {
+        const a = src[t];
+        const b = src[t + 1];
+        const c = src[t + 2];
+        if (e2(a, b) > max2 || e2(b, c) > max2 || e2(a, c) > max2) continue;
+        idx.array[m++] = a;
+        idx.array[m++] = b;
+        idx.array[m++] = c;
+      }
+      this.fillGeometry.setDrawRange(0, m);
+      idx.needsUpdate = true;
+      this.fillGeometry.computeVertexNormals();
+      this.fillGeometry.computeBoundingSphere();
+    }
+  }
+
+  dispose() {
+    this.geometry.dispose();
+    this.fillGeometry.dispose();
+  }
+}
+
+// ---- src/lines/ParticleForm.js
+/**
+ * ParticleForm — the drawing as a cloud of points, one per ink pixel.
+ *
+ * Unlike LineForm there is no interpretation in between: no centre lines,
+ * no colour layers, no fill triangulation. Every ink pixel (sampled at
+ * 768 × 768) becomes a point with its own colour, a size that follows how
+ * strong the ink is, and the depth the model read at that exact pixel.
+ * Shading, erased traces and texture inside fills all come along.
+ *
+ * Points are moved by the same spatial translator (fold / displace) as the
+ * lines, so the two forms can be compared directly.
+ */
+
+
+
+
+const PARTICLE_GRID = 768; // sampling resolution
+const MAX_PARTICLES = 320000; // above this, ink pixels are thinned evenly
+
+/** Deterministic hash → [0, 1), so the jitter is the same on every update. */
+const hash = (i) => {
+  let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35);
+  x ^= x >>> 16;
+  return (x >>> 0) / 4294967296;
+};
+
+class ParticleForm {
+  /** @param {HTMLCanvasElement} canvas the drawing snapshot */
+  constructor(canvas, size = PARTICLE_GRID) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, 0, 0, size, size);
+    const d = ctx.getImageData(0, 0, size, size).data;
+
+    const ink = [];
+    for (let i = 0; i < size * size; i++) if (isInk(d[i * 4], d[i * 4 + 1], d[i * 4 + 2])) ink.push(i);
+    const stride = Math.max(1, ink.length / MAX_PARTICLES);
+    const n = Math.min(ink.length, Math.floor(ink.length / stride));
+    this.count = n;
+
+    this.base = new Float32Array(n * 3);
+    this.uvs = new Float32Array(n * 2);
+    this.points = new Float32Array(n * 3);
+    const colors = new Float32Array(n * 3);
+    const sizes = new Float32Array(n);
+    const px = 2 / size; // one pixel in sheet units
+    // Thinned clouds get bigger points, so the drawing keeps its density.
+    const area = Math.sqrt(stride);
+    for (let k = 0; k < n; k++) {
+      const i = ink[Math.floor(k * stride)];
+      const x = i % size;
+      const y = (i - x) / size;
+      const sx = ((x + 0.15 + 0.7 * hash(i)) / size) * 2 - 1;
+      const sy = -(((y + 0.15 + 0.7 * hash(i + 7919)) / size) * 2 - 1);
+      this.base[k * 3] = sx;
+      this.base[k * 3 + 1] = sy;
+      this.uvs[k * 2] = (sx + 1) / 2;
+      this.uvs[k * 2 + 1] = (sy + 1) / 2;
+      const r = d[i * 4];
+      const g = d[i * 4 + 1];
+      const b = d[i * 4 + 2];
+      const [vr, vg, vb] = vivid([r / 255, g / 255, b / 255]);
+      // Point shader writes these straight to the (sRGB) output.
+      colors[k * 3] = vr;
+      colors[k * 3 + 1] = vg;
+      colors[k * 3 + 2] = vb;
+      // Strong ink → bigger point; faint grey → small point.
+      const s = inkStrength(r, g, b);
+      sizes[k] = px * area * (0.85 + 1.35 * Math.min(1, s / 0.85));
+    }
+
+    const g = new THREE.BufferGeometry();
+    const pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+    pos.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', pos);
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    g.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+    this.geometry = g;
+  }
+
+  /**
+   * Per-point depth (0…1, 1 = nearest): the model's value at each point's
+   * own pixel, stretched to 0…1 over the points (as for the lines), or null.
+   * @param {Float32Array | null} values depth field (optionally smoothed)
+   */
+  depths(values, width, height, stretch = true) {
+    if (!values || !this.count) return null;
+    const out = new Float32Array(this.count);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < this.count; k++) {
+      const v = DepthField.sample(values, width, height, this.uvs[k * 2], this.uvs[k * 2 + 1]);
+      out[k] = v;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (!stretch) return out;
+    if (hi - lo < 1e-6) return out.fill(0.5);
+    const s = 1 / (hi - lo);
+    for (let k = 0; k < this.count; k++) out[k] = (out[k] - lo) * s;
+    return out;
+  }
+
+  /** @param {(base: Float32Array, uvs: Float32Array, out: Float32Array) => void} transform */
+  update(transform) {
+    if (!this.count) return;
+    transform(this.base, this.uvs, this.points);
+    const pos = this.geometry.attributes.position;
+    pos.array.set(this.points);
+    pos.needsUpdate = true;
+    this.geometry.computeBoundingSphere();
+  }
+
+  dispose() {
+    this.geometry.dispose();
+  }
+}
+
+/**
+ * Round, flat-coloured points whose size is in world units (so they scale
+ * with distance like the tubes do).
+ */
+function particleMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uScale: { value: 500 }, // pixels per world unit at distance 1 (set on resize)
+      uSize: { value: 1 }, // user multiplier (Point size)
+    },
+    vertexShader: /* glsl */ `
+      attribute float size;
+      attribute vec3 color;
+      uniform float uScale;
+      uniform float uSize;
+      varying vec3 vColor;
+      void main() {
+        vColor = color;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = max(1.8, size * uSize * uScale / -mv.z);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      void main() {
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        float r2 = dot(p, p);
+        if (r2 > 1.0) discard;
+        gl_FragColor = vec4(vColor, 1.0);
+      }
+    `,
+  });
+}
+
+/** Binary PLY (x y z + red green blue) of the current point positions. */
+function particlesToPLY(form) {
+  const n = form.count;
+  const header =
+    'ply\nformat binary_little_endian 1.0\ncomment Spatial translation of a 2D drawing (depth inferred by ML)\n' +
+    `element vertex ${n}\nproperty float x\nproperty float y\nproperty float z\n` +
+    'property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n';
+  const head = new TextEncoder().encode(header);
+  const body = new DataView(new ArrayBuffer(n * 15));
+  const P = form.points;
+  const C = form.geometry.attributes.color.array;
+  for (let k = 0; k < n; k++) {
+    const o = k * 15;
+    body.setFloat32(o, P[k * 3], true);
+    body.setFloat32(o + 4, P[k * 3 + 1], true);
+    body.setFloat32(o + 8, P[k * 3 + 2], true);
+    body.setUint8(o + 12, Math.round(Math.min(1, C[k * 3]) * 255));
+    body.setUint8(o + 13, Math.round(Math.min(1, C[k * 3 + 1]) * 255));
+    body.setUint8(o + 14, Math.round(Math.min(1, C[k * 3 + 2]) * 255));
+  }
+  return new Blob([head, body.buffer], { type: 'application/octet-stream' });
+}
+
+// ---- src/spatial/SpatialView.js
+/**
+ * SpatialView — Three.js viewer for the spatial translation of a drawing.
+ *
+ * Only the drawing's marks are placed in space, in one of two forms:
+ *   lines     — lines as 3D tubes, filled areas as coloured surfaces
+ *   particles — one point per ink pixel, at the depth the model read there
+ * The paper is not rendered; a faint ghost of the drawn marks can stay on
+ * the original picture plane for reference, over an optional grid.
+ *
+ * Style: flat, unlit colour on a neutral grey ground — every mark keeps the
+ * exact (slightly intensified) colour it was drawn in, from every angle.
+ * Marks are moved by the active spatial translator (fold / displace), with
+ * each point's depth read only from ink pixels (see lines/inkSampling.js).
+ *
+ * Machine's ground (optional): the model's reading of the whole page, the
+ * paper included, as a surface. On blank paper these models still read a
+ * bowl — a space that the drawing never had. The marks sit inside it.
+ *
+ * True scale (optional): depth is not stretched to fill a fixed range.
+ * The model's own output units are used (one factor for every drawing), with
+ * the model's reading of the paper as the picture plane. A weak reading
+ * stays flat; a confident one rises (or sinks behind the paper).
+ *
+ * Everything here works from cached data (drawing + depth field), so
+ * parameter changes never trigger ML inference.
+ */
+
+
+
+
+
+
+
+
+const PLANE_SIZE = 2;
+/** True scale: world units per unit of model output (same for every drawing). */
+const TRUE_SCALE = 0.2; // calibrated: perspective grid ≈ 1.9, plain line drawings ≈ 0.4–0.5, blank page (raw) ≈ 1.3
+const GROUND_SEGMENTS = 96; // ground surface resolution (per side)
+const GROUND_LINE_EVERY = 4; // a ground line every n segments
+const BACKGROUND = 0xa8a8a8;
+const GRID_EXTENT = 2; // grid spans ±2 units around the page (page is ±1)
+const GRID_STEP = 0.2;
+const DEFAULT_CAMERA = new THREE.Vector3(1.9, -1.9, 3.9);
+const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0.3);
+// Fold bend bands are sized from this (lines are sampled finely, so creases
+// can be narrow bends; fills widen them, see _translatorParams).
+const FOLD_RESOLUTION = 400;
+
+/** White grid on the picture plane (z = 0), like a drafting ground. */
+function makeGrid() {
+  const v = [];
+  const n = Math.round((2 * GRID_EXTENT) / GRID_STEP);
+  for (let i = 0; i <= n; i++) {
+    const t = -GRID_EXTENT + i * GRID_STEP;
+    v.push(-GRID_EXTENT, t, 0, GRID_EXTENT, t, 0, t, -GRID_EXTENT, 0, t, GRID_EXTENT, 0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  const grid = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false }));
+  grid.position.z = -0.004;
+  grid.renderOrder = -2;
+  return grid;
+}
+
+/** The page as a displaceable surface: faint fill + a line mesh over it. */
+function makeGround() {
+  const plane = new THREE.PlaneGeometry(PLANE_SIZE, PLANE_SIZE, GROUND_SEGMENTS, GROUND_SEGMENTS);
+  const base = Float32Array.from(plane.attributes.position.array);
+  const uvs = Float32Array.from(plane.attributes.uv.array);
+  const pos = new THREE.BufferAttribute(Float32Array.from(base), 3);
+  pos.setUsage(THREE.DynamicDrawUsage);
+  const fillGeo = new THREE.BufferGeometry();
+  fillGeo.setAttribute('position', pos);
+  fillGeo.setIndex(plane.index);
+  // Shaded by depth like the depth map (near = light, far = dark).
+  const col = new THREE.BufferAttribute(new Float32Array(base.length).fill(0.6), 3);
+  col.setUsage(THREE.DynamicDrawUsage);
+  fillGeo.setAttribute('color', col);
+  // Line mesh: every GROUND_LINE_EVERY-th row and column of the surface.
+  const N = GROUND_SEGMENTS + 1;
+  const idx = [];
+  for (let j = 0; j < N; j += GROUND_LINE_EVERY) {
+    for (let i = 0; i < N - 1; i++) {
+      idx.push(j * N + i, j * N + i + 1); // along a row
+      idx.push(i * N + j, (i + 1) * N + j); // along a column
+    }
+  }
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', pos);
+  lineGeo.setIndex(idx);
+  plane.dispose();
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+  const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false });
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(fillGeo, fillMat), new THREE.LineSegments(lineGeo, lineMat));
+  group.children.forEach((c) => {
+    c.frustumCulled = false;
+    c.renderOrder = -1;
+  });
+  group.visible = false;
+  return { group, base, uvs, out: new Float32Array(base.length), pos, col, fillMat, lineMat, fillGeo };
+}
+
+/**
+ * The drawing with its paper made transparent (alpha = ink strength), so the
+ * ghost shows the marks only, on whatever ground is behind them.
+ */
+function inkOnly(canvas) {
+  const c = document.createElement('canvas');
+  c.width = canvas.width;
+  c.height = canvas.height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0);
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = 1 - Math.min(d[i], d[i + 1], d[i + 2]) / 255;
+    d[i + 3] = Math.min(255, Math.round(a * 1.6 * 255));
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+class SpatialView {
+  /**
+   * @param {HTMLElement} container
+   */
+  constructor(container) {
+    this.container = container;
+    this.params = { strength: 0.3, smoothness: 0.15, invert: false, foldCount: 4, foldAngle: 100, thickness: 1, ghost: true, grid: true, ground: false, trueScale: false };
+    this.lineForm = null;
+    this.particleForm = null;
+    this.form = 'lines'; // 'lines' | 'particles'
+    this.focus = null;
+    /** Called with the current crease list whenever it may have changed. */
+    this.onFoldsChange = null;
+    this.translator = TRANSLATORS[0];
+    this.field = null; // DepthField
+    this.amount = 1; // 0 = flat, 1 = fully displaced (animated by transform())
+    this.anim = null;
+
+    this._initRenderer();
+    this._initScene();
+
+    this._ro = new ResizeObserver(() => this._resize());
+    this._ro.observe(container);
+    this._resize();
+    this.renderer.setAnimationLoop((t) => this._tick(t));
+  }
+
+  // ---------------------------------------------------------------- setup
+
+  _initRenderer() {
+    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.setClearColor(BACKGROUND, 1);
+    this.renderer = r;
+    this.container.appendChild(r.domElement);
+  }
+
+  _initScene() {
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
+    this.camera.position.copy(DEFAULT_CAMERA);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.copy(DEFAULT_TARGET);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 0.6;
+    this.controls.maxDistance = 12;
+    this.controls.update();
+
+    // Placeholder texture until a drawing is set.
+    const blank = document.createElement('canvas');
+    blank.width = blank.height = 4;
+    const bctx = blank.getContext('2d');
+    bctx.fillStyle = '#fff';
+    bctx.fillRect(0, 0, 4, 4);
+    this.texture = this._makeTexture(blank);
+
+    // Marks carry their drawn colour as vertex colours, unlit (flat).
+    this.materials = {
+      ink: new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }),
+      fill: new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        side: THREE.DoubleSide,
+        // Lines drawn on the edge of a fill stay in front of it.
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+      ghost: new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, opacity: 0.3, depthWrite: false }),
+    };
+    this.lineMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.materials.ink);
+    this.fillMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.materials.fill);
+    // Ghost of the flat marks on the original picture plane.
+    this.ghost = new THREE.Mesh(new THREE.PlaneGeometry(PLANE_SIZE, PLANE_SIZE), this.materials.ghost);
+    this.ghost.position.z = -0.002;
+    this.ghost.renderOrder = -1;
+    this.grid = makeGrid();
+    this.materials.particles = particleMaterial();
+    this.particles = new THREE.Points(new THREE.BufferGeometry(), this.materials.particles);
+    this.particles.visible = false;
+    this.particles.frustumCulled = false;
+    this.ground = makeGround();
+    this.scene.add(this.grid, this.ground.group, this.ghost, this.lineMesh, this.fillMesh, this.particles);
+  }
+
+  _makeTexture(canvas) {
+    const t = new THREE.CanvasTexture(canvas);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    return t;
+  }
+
+  // ---------------------------------------------------------------- public API
+
+  /** Sets the drawing (should be the snapshot the depth came from). */
+  setDrawing(canvas) {
+    const old = this.texture;
+    this.texture = this._makeTexture(inkOnly(canvas));
+    this.materials.ghost.map = this.texture;
+    this.materials.ghost.needsUpdate = true;
+    // Creases are searched near the drawn marks, not on empty paper.
+    this.params.inkWeights = inkWeights(canvas);
+    this.drawingCanvas = canvas;
+    this._inkMask = null;
+    this._pointDepthCache = null;
+    // Particles are rebuilt from this drawing when next shown.
+    this.particleForm?.dispose();
+    this.particleForm = null;
+    this._particleDepthCache = null;
+    old?.dispose();
+  }
+
+  /**
+   * Sets the vectorized marks of the drawing (see lines/vectorize.js).
+   * @param {{ polylines: any[], fills?: any[] } | null} marks
+   */
+  setLines(marks) {
+    this.lineForm?.dispose();
+    this.lineForm = new LineForm(marks?.polylines ?? [], marks?.fills ?? []);
+    this._pointDepthCache = null;
+    this.lineMesh.geometry = this.lineForm.geometry;
+    this.fillMesh.geometry = this.lineForm.fillGeometry;
+    // Where the marks are on the page, so the camera can frame them.
+    const b = this.lineForm.base;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (let i = 0; i < b.length; i += 3) {
+      x0 = Math.min(x0, b[i]);
+      x1 = Math.max(x1, b[i]);
+      y0 = Math.min(y0, b[i + 1]);
+      y1 = Math.max(y1, b[i + 1]);
+    }
+    this.focus = Number.isFinite(x0) ? { x: (x0 + x1) / 2, y: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0, 0.6) } : null;
+    this._updatePositions();
+  }
+
+  /** @param {import('../depth/DepthField.js').DepthField | null} field */
+  setDepthField(field) {
+    this.field = field;
+    this._updatePositions();
+  }
+
+  /**
+   * Background colour of the 3D view (any CSS colour). The grid stays white
+   * on mid and dark grounds and turns dark on very light ones.
+   */
+  setBackground(css) {
+    const c = new THREE.Color(css);
+    this.renderer.setClearColor(c, 1);
+    const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; // c is linear
+    const m = this.grid.material;
+    const { fillMat, lineMat } = this.ground;
+    if (lum > 0.6) {
+      m.color.set(0x000000);
+      m.opacity = 0.22;
+      lineMat.color.set(0x000000);
+      lineMat.opacity = 0.18;
+    } else {
+      m.color.set(0xffffff);
+      m.opacity = lum < 0.02 ? 0.35 : 0.85;
+      lineMat.color.set(0x000000);
+      lineMat.opacity = lum < 0.05 ? 0 : 0.18;
+    }
+  }
+
+  setParams(p) {
+    Object.assign(this.params, p);
+    this.ghost.visible = this.params.ghost;
+    this.grid.visible = this.params.grid;
+    if ('trueScale' in p) this._pointDepthCache = this._particleDepthCache = null;
+    if (Object.keys(p).some((k) => k !== 'ghost' && k !== 'grid')) this._updatePositions();
+  }
+
+  /** 'lines' (tubes + fill surfaces) or 'particles' (one point per ink pixel). */
+  setForm(form) {
+    this.form = form;
+    const lines = form === 'lines';
+    this.lineMesh.visible = lines;
+    this.fillMesh.visible = lines;
+    this.particles.visible = !lines;
+    this._updatePositions();
+  }
+
+  setTranslator(t) {
+    this.translator = t;
+    this._updatePositions();
+  }
+
+  /** Creases of the current translator (empty if it does not fold). */
+  getFolds() {
+    if (!this.translator.folds) return [];
+    return this.translator.folds(this._mappedValues(), this.field?.width ?? 1, this.field?.height ?? 1, this._translatorParams());
+  }
+
+  /** Default camera, framing the drawn marks. */
+  resetView() {
+    const f = this.focus;
+    if (f) {
+      const k = Math.min(1, f.size / 2 + 0.25);
+      const target = new THREE.Vector3(f.x, f.y, this.params.strength * 0.4);
+      this.controls.target.copy(target);
+      this.camera.position.copy(target).add(DEFAULT_CAMERA.clone().sub(DEFAULT_TARGET).multiplyScalar(k));
+    } else {
+      this.camera.position.copy(DEFAULT_CAMERA);
+      this.controls.target.copy(DEFAULT_TARGET);
+    }
+    this.controls.update();
+  }
+
+  /** Jumps straight to the full form (no animation), keeping the camera. */
+  settle() {
+    if (this.anim) {
+      this.anim.resolve();
+      this.anim = null;
+    }
+    this.amount = 1;
+    this._updatePositions();
+  }
+
+  /** Animates from the flat drawing to the inferred form. */
+  transform(duration = 2000) {
+    return new Promise((resolve) => {
+      if (this.anim) this.anim.resolve();
+      this.amount = 0;
+      this._updatePositions();
+      this.anim = { start: performance.now(), duration, resolve };
+    });
+  }
+
+  /**
+   * Depth per mark point read only from ink pixels (see lines/inkSampling.js),
+   * or null when there is no depth.
+   */
+  pointDepths() {
+    const f = this.field;
+    if (!f || f.isFlat || !this.lineForm?.count || !this.drawingCanvas) return null;
+    // Smoothness → sigma along the line, in sheet units (same scale as on the page).
+    const sigma = (this.params.smoothness * this.params.smoothness * 24 * 2) / f.width;
+    const c = this._pointDepthCache;
+    const map = this._depthMap();
+    if (c && c.field === f && c.form === this.lineForm && Math.abs(c.sigma - sigma) < 1e-9 && c.map === map.key) return c.data;
+    if (!this._inkMask || this._inkMask.w !== f.width || this._inkMask.h !== f.height) {
+      this._inkMask = { w: f.width, h: f.height, mask: inkMaskAt(this.drawingCanvas, f.width, f.height) };
+    }
+    // Stretched over the marks only when nothing else shares the scale.
+    const data = inkDepths(this.lineForm, f.normalized, f.width, f.height, this._inkMask.mask, sigma, map.stretchMarks);
+    if (!map.stretchMarks) for (let i = 0; i < data.length; i++) data[i] = map.fromNormalized(data[i]);
+    this._pointDepthCache = { field: f, form: this.lineForm, sigma, data, map: map.key };
+    return data;
+  }
+
+  /** Binary PLY of the particle cloud as currently shown (or null). */
+  exportPLY() {
+    return this.particleForm?.count ? particlesToPLY(this.particleForm) : null;
+  }
+
+  /** Lines and fills with the current geometry baked in, for export. */
+  exportMesh() {
+    const group = new THREE.Group();
+    group.name = 'spatial_drawing';
+    if (!this.lineForm) return group;
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
+    const lines = new THREE.Mesh(this.lineForm.geometry.clone(), mat);
+    lines.name = 'lines';
+    group.add(lines);
+    if (this.lineForm.fillCount) {
+      const g = this.lineForm.fillGeometry.clone();
+      // Only the triangles currently drawn (cut ones are left out).
+      g.setIndex(new THREE.BufferAttribute(g.index.array.slice(0, g.drawRange.count), 1));
+      g.setDrawRange(0, Infinity);
+      const fills = new THREE.Mesh(g, mat);
+      fills.name = 'fills';
+      group.add(fills);
+    }
+    if (this.ground.group.visible) {
+      const g = this.ground.fillGeo.clone();
+      const ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+      ground.name = 'machine_ground';
+      group.add(ground);
+    }
+    return group;
+  }
+
+  /**
+   * The current 3D view as a canvas, rendered at `scale` × the panel size
+   * (white background, same camera).
+   */
+  still(scale = 2) {
+    const size = new THREE.Vector2();
+    this.renderer.getSize(size);
+    const ratio = this.renderer.getPixelRatio();
+    this.renderer.setPixelRatio(scale);
+    this.renderer.setSize(size.x, size.y, false);
+    this._updatePointScale();
+    this.renderer.render(this.scene, this.camera);
+    const out = document.createElement('canvas');
+    out.width = this.renderer.domElement.width;
+    out.height = this.renderer.domElement.height;
+    out.getContext('2d').drawImage(this.renderer.domElement, 0, 0);
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(size.x, size.y, false);
+    this._updatePointScale();
+    this.renderer.render(this.scene, this.camera);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  _translatorParams() {
+    // A fold's bend band must span a couple of fill grid cells, or triangles
+    // straddling the crease shear into teeth; lines and points can bend sharply.
+    const cell = this.form === 'lines' && this.lineForm?.fillCount ? this.lineForm.fillCell : 0;
+    const angleScale = this.params.trueScale ? Math.min(1, this.readingStrength()) : 1;
+    return { ...this.params, angleScale, resolution: cell ? Math.min(FOLD_RESOLUTION, 0.75 / cell) : FOLD_RESOLUTION };
+  }
+
+  /**
+   * How strongly the model read depth into this drawing, in true-scale units
+   * (its output range × TRUE_SCALE): ≈0 = it sees a flat page, ≥1 = strong.
+   */
+  readingStrength() {
+    const f = this.field;
+    return f && !f.isFlat ? f.stats.range * TRUE_SCALE : 0;
+  }
+
+  /**
+   * The model's reading of the paper, in raw output units: the picture plane
+   * in true scale. With paper bias removed the paper is fitted to 0 already;
+   * in the raw reading (machine's ground) it is the median over paper pixels.
+   */
+  _paperLevel() {
+    const f = this.field;
+    if (!f) return 0;
+    if (f.reading !== 'raw') return 0;
+    if (f._paperLevel !== undefined) return f._paperLevel;
+    const mask = this.drawingCanvas ? inkMaskAt(this.drawingCanvas, f.width, f.height) : null;
+    const paper = [];
+    for (let i = 0; i < f.raw.length; i++) if (!mask || !mask[i]) paper.push(f.raw[i]);
+    if (!paper.length) for (const v of f.raw) paper.push(v);
+    paper.sort((a, b) => a - b);
+    f._paperLevel = paper[paper.length >> 1];
+    return f._paperLevel;
+  }
+
+  /**
+   * How depth values become translator depth (z = d · strength):
+   *   stretched (default): the marks are stretched to 0…1 among themselves;
+   *     with the ground shown, marks and ground share the page's 0…1.
+   *   true scale: d = (model output − paper reading) · TRUE_SCALE.
+   * Smoothed values carry their own stretch (lo, hi), undone here.
+   */
+  _depthMap() {
+    const f = this.field;
+    const sigma = this.params.smoothness * this.params.smoothness * 24;
+    const sm = f && !f.isFlat ? f.smoothedWithRange(sigma) : { values: null, lo: 0, hi: 1 };
+    const span = sm.hi - sm.lo || 1;
+    const trueScale = this.params.trueScale && f && !f.isFlat;
+    const stretchMarks = !trueScale && !this.params.ground;
+    let fromNormalized;
+    if (trueScale) {
+      const zero = this._paperLevel();
+      const { min, range } = f.stats;
+      fromNormalized = (n) => (min + n * range - zero) * TRUE_SCALE;
+    } else {
+      fromNormalized = (n) => (n - sm.lo) / span;
+    }
+    const key = `${trueScale ? 't' : 's'}${stretchMarks ? 'm' : ''}|${sigma}|${trueScale ? this._paperLevel() : ''}`;
+    return { sm, span, trueScale, stretchMarks, fromNormalized, fromSmoothed: (v) => fromNormalized(sm.lo + v * span), key };
+  }
+
+  /** The (smoothed) depth field in translator units (see _depthMap). */
+  _mappedValues() {
+    const map = this._depthMap();
+    const v = map.sm.values;
+    if (!v || !map.trueScale) return v;
+    const c = this._mappedCache;
+    if (c && c.src === v && c.key === map.key) return c.data;
+    const data = new Float32Array(v.length);
+    for (let i = 0; i < v.length; i++) data[i] = map.fromSmoothed(v[i]);
+    this._mappedCache = { src: v, key: map.key, data };
+    return data;
+  }
+
+  /** The machine's ground: the whole page, moved like the marks. */
+  _updateGround() {
+    const g = this.ground;
+    const show = this.params.ground && !!this.field && !this.field.isFlat;
+    g.group.visible = show;
+    if (!show) return;
+    this.translator.apply({
+      base: g.base,
+      uvs: g.uvs,
+      out: g.out,
+      values: this._mappedValues(),
+      pointDepth: undefined,
+      width: this.field.width,
+      height: this.field.height,
+      amount: this.amount,
+      params: this._translatorParams(),
+    });
+    g.pos.array.set(g.out);
+    g.pos.needsUpdate = true;
+    // Shade by the ground's own depth (near light, far dark).
+    const values = this._mappedValues();
+    const { width, height } = this.field;
+    const n = g.uvs.length / 2;
+    const d = new Float32Array(n);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < n; i++) {
+      d[i] = DepthField.sample(values, width, height, g.uvs[i * 2], g.uvs[i * 2 + 1]);
+      if (d[i] < lo) lo = d[i];
+      if (d[i] > hi) hi = d[i];
+    }
+    const k = hi - lo > 1e-9 ? 1 / (hi - lo) : 0;
+    const c = g.col.array;
+    for (let i = 0; i < n; i++) {
+      const t = (d[i] - lo) * k;
+      // linear-space grey, light enough to read on any background
+      const v = Math.pow(0.12 + 0.83 * t, 2.2);
+      c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = v;
+    }
+    g.col.needsUpdate = true;
+  }
+
+  _updatePositions() {
+    this._updateGround();
+    if (this.form === 'particles') return this._updateParticles();
+    if (!this.lineForm) return;
+    const values = this._mappedValues();
+    const pointDepth = this.pointDepths() ?? undefined;
+    const params = this._translatorParams();
+    this.lineForm.update(
+      (base, uvs, out) =>
+        this.translator.apply({
+          base,
+          uvs,
+          out,
+          values,
+          pointDepth,
+          width: this.field?.width ?? 1,
+          height: this.field?.height ?? 1,
+          amount: this.amount,
+          params,
+        }),
+      this.params.thickness,
+    );
+    if (!this.anim) this.onFoldsChange?.(this.getFolds());
+  }
+
+  _updateParticles() {
+    if (!this.drawingCanvas || !this.lineForm?.count) {
+      this.particles.visible = false;
+      return;
+    }
+    if (!this.particleForm) {
+      this.particleForm = new ParticleForm(this.drawingCanvas);
+      this.particles.geometry = this.particleForm.geometry;
+    }
+    this.particles.visible = this.form === 'particles';
+    const pf = this.particleForm;
+    const values = this._mappedValues();
+    const map = this._depthMap();
+    // Depth at each point's own pixel (Smoothness smooths the depth map).
+    const c = this._particleDepthCache;
+    let depth;
+    if (c && c.values === values && c.form === pf && c.key === map.key) depth = c.data;
+    else {
+      // values are already in translator units unless marks are stretched.
+      const src = map.sm.values;
+      depth = pf.depths(map.trueScale ? values : src, this.field?.width ?? 1, this.field?.height ?? 1, map.stretchMarks);
+      this._particleDepthCache = { values, form: pf, data: depth, key: map.key };
+    }
+    const params = this._translatorParams();
+    pf.update((base, uvs, out) =>
+      this.translator.apply({
+        base,
+        uvs,
+        out,
+        values,
+        pointDepth: depth ?? undefined,
+        width: this.field?.width ?? 1,
+        height: this.field?.height ?? 1,
+        amount: this.amount,
+        params,
+      }),
+    );
+    this.materials.particles.uniforms.uSize.value = this.params.thickness;
+    if (!this.anim) this.onFoldsChange?.(this.getFolds());
+  }
+
+  _resize() {
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this._updatePointScale();
+  }
+
+  /** Point sizes are in world units; this converts them to pixels. */
+  _updatePointScale() {
+    const hPx = this.renderer.domElement.height;
+    this.materials.particles.uniforms.uScale.value = hPx / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
+  }
+
+  _tick(now) {
+    if (this.anim) {
+      const t = Math.min(1, (now - this.anim.start) / this.anim.duration);
+      this.amount = easeInOutCubic(t);
+      this._updatePositions();
+      if (t >= 1) {
+        const { resolve } = this.anim;
+        this.anim = null;
+        resolve();
+      }
+    }
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+// ---- src/export/exportGeometry.js
+/**
+ * Export the spatial translation as OBJ (lines) or PLY (particles), or a
+ * still of the 3D view as PNG.
+ */
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function canvasToBlob(canvas) {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+/**
+ * OBJ of the spatial drawing: tubes for the lines, surfaces for the fills,
+ * each vertex carrying its drawn colour ("v x y z r g b", read by Blender,
+ * MeshLab and most other tools).
+ * @param {import('three').Object3D} object
+ * @param {string} name base file name
+ */
+function exportOBJ(object, name) {
+  const obj = `# Spatial translation of a 2D drawing (depth inferred by ML)\n${new OBJExporter().parse(object)}`;
+  download(new Blob([obj], { type: 'text/plain' }), `${name}.obj`);
+}
+
+/** Saves a blob (e.g. a PLY point cloud). */
+function exportBlob(blob, filename) {
+  download(blob, filename);
+}
+
+/** Saves a canvas (e.g. a still of the 3D view) as PNG. */
+async function exportPNG(canvas, filename) {
+  download(await canvasToBlob(canvas), filename);
+}
+
+// ---- src/main.js
+
+const $ = (id) => document.getElementById(id);
+const TEXTURE_SIZE = 1024;
+
+// ------------------------------------------------------------------ state
+
+const state = {
+  busy: false,
+  queued: false,
+  dirty: false, // drawing changed since last generation
+  field: null, // DepthField of the last successful inference
+  snapshot: null, // drawing canvas the depth was inferred from
+  depthCanvas: $('depth-canvas'),
+  lastName: 'drawing',
+};
+
+// ------------------------------------------------------------------ 01 drawing
+
+const drawing = new DrawingCanvas($('draw-canvas'), {
+  size: 1024,
+  onChange: () => {
+    updateHistoryButtons();
+    if (state.field || state.snapshot) markStale(true);
+    scheduleLive();
+  },
+});
+
+// ------------------------------------------------------------------ live
+
+// Always live: depth is re-read shortly after every stroke, fill, undo or clear,
+// and the 3D form updates in place (no animation, camera kept), so the next
+// mark can respond to how the model read the last one.
+const LIVE_DELAY = 250; // ms after the last change
+const live = { timer: 0 };
+
+/** True when focus box `b` lies inside focus box `a` (centre + size, sheet units). */
+function frames(a, b) {
+  if (!b) return true;
+  const slack = 0.05;
+  return (
+    Math.abs(b.x - a.x) + b.size / 2 <= a.size / 2 + slack &&
+    Math.abs(b.y - a.y) + b.size / 2 <= a.size / 2 + slack
+  );
+}
+
+function scheduleLive() {
+  if (drawing.isBlank() && !state.field && !state.snapshot) return;
+  clearTimeout(live.timer);
+  live.timer = setTimeout(() => generate({ live: true }), LIVE_DELAY);
+}
+
+
+function updateHistoryButtons() {
+  $('undo').disabled = !drawing.canUndo();
+  $('redo').disabled = !drawing.canRedo();
+}
+updateHistoryButtons();
+
+const TOOLS = ['brush', 'pen', 'shape', 'fill', 'eraser'];
+function setTool(tool) {
+  drawing.setTool(tool);
+  for (const t of TOOLS) $(`tool-${t}`).classList.toggle('on', t === tool);
+  $('draw-canvas').style.cursor = tool === 'fill' ? 'cell' : 'crosshair';
+  $('shape-options').hidden = tool !== 'shape';
+  $('pen-hint').hidden = tool !== 'pen';
+}
+for (const t of TOOLS) $(`tool-${t}`).onclick = () => setTool(t);
+
+function setShape(kind) {
+  drawing.setShape(kind);
+  for (const b of $('shape-seg').children) b.classList.toggle('on', b.dataset.shape === kind);
+}
+for (const b of $('shape-seg').children) b.onclick = () => setShape(b.dataset.shape);
+$('shape-filled').onchange = (e) => drawing.setShape(drawing.shapeKind, e.target.checked);
+
+function setBrushSize(v) {
+  v = Math.max(1, Math.min(80, Math.round(v)));
+  $('brush-size').value = v;
+  $('brush-size-out').textContent = v;
+  drawing.setBrushSize(v);
+}
+$('brush-size').oninput = (e) => setBrushSize(+e.target.value);
+setBrushSize(8);
+
+// Colour palette. Swatch backgrounds are set from data-color.
+function setColor(color) {
+  drawing.setColor(color);
+  for (const b of $('swatches').children) b.classList.toggle('on', b.dataset.color === color);
+  if (drawing.tool === 'eraser') setTool('brush'); // other tools keep going in the new colour
+  drawing._preview();
+}
+for (const b of $('swatches').children) {
+  b.style.background = b.dataset.color;
+  b.onclick = () => setColor(b.dataset.color);
+}
+
+$('undo').onclick = () => drawing.undo();
+$('redo').onclick = () => drawing.redo();
+$('clear').onclick = () => drawing.clear();
+
+// Upload & drag-drop
+$('upload-btn').onclick = () => $('upload').click();
+$('upload').onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (file) await loadImageFile(file);
+};
+
+async function loadImageFile(file) {
+  if (!file.type.startsWith('image/')) {
+    showNotice(`“${file.name}” is not an image.`, true);
+    return;
+  }
+  try {
+    const bmp = await createImageBitmap(file);
+    drawing.placeImage(bmp);
+    bmp.close();
+    state.lastName = file.name.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_') || 'drawing';
+  } catch (err) {
+    showNotice(`Could not read image: ${err.message}`, true);
+  }
+}
+
+const drop = $('drop-zone');
+drop.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  drop.classList.add('dragging');
+});
+drop.addEventListener('dragleave', () => drop.classList.remove('dragging'));
+drop.addEventListener('drop', (e) => {
+  e.preventDefault();
+  drop.classList.remove('dragging');
+  const file = e.dataTransfer.files?.[0];
+  if (file) loadImageFile(file);
+});
+
+// Test drawings: placed on the canvas (editable) and sent through the model.
+for (const def of TEST_DRAWINGS) {
+  const b = document.createElement('button');
+  const thumb = renderTestDrawing(def, 64);
+  const img = new Image();
+  img.src = thumb.toDataURL();
+  img.alt = '';
+  b.append(img, document.createTextNode(def.label));
+  b.title = `Load “${def.label}” and generate`;
+  b.onclick = () => {
+    drawing.placeImage(renderTestDrawing(def, drawing.size), { grayscale: false });
+    state.lastName = def.id;
+    generate();
+  };
+  $('test-list').append(b);
+}
+
+// ------------------------------------------------------------------ 02 depth
+
+const estimator = new DepthEstimator({ onProgress: onModelProgress });
+
+const modelSelect = $('model-select');
+for (const m of DEPTH_MODELS) modelSelect.add(new Option(m.label, m.id));
+
+const fileProgress = new Map();
+function onModelProgress(p) {
+  if (p.status === 'init') {
+    fileProgress.clear();
+    setLoader(`Loading ${p.file}`, 0);
+    return;
+  }
+  if (!p.file) return;
+  if (p.total) fileProgress.set(p.file, { loaded: p.loaded ?? 0, total: p.total });
+  if (p.status === 'done' && fileProgress.has(p.file)) {
+    const f = fileProgress.get(p.file);
+    f.loaded = f.total;
+  }
+  let loaded = 0;
+  let total = 0;
+  for (const f of fileProgress.values()) {
+    loaded += f.loaded;
+    total += f.total;
+  }
+  if (total > 0) {
+    const pct = (loaded / total) * 100;
+    const mb = (n) => (n / 1048576).toFixed(1);
+    setLoader(`Downloading model · ${mb(loaded)} / ${mb(total)} MB`, pct);
+    setModelStatus(`model: loading ${pct.toFixed(0)}%`);
+  }
+}
+
+function setModelStatus(text) {
+  $('model-status').textContent = text;
+}
+
+function setLoader(text, pct = null) {
+  $('loader').hidden = false;
+  $('loader-text').textContent = text;
+  const track = $('loader-fill').parentElement;
+  track.classList.toggle('indeterminate', pct === null);
+  $('loader-fill').style.width = pct === null ? '' : `${Math.max(0, Math.min(100, pct))}%`;
+}
+
+function hideLoader() {
+  $('loader').hidden = true;
+}
+
+function showNotice(text, isError = false) {
+  const n = $('notice');
+  n.hidden = !text;
+  n.textContent = text || '';
+  n.classList.toggle('error', isError);
+}
+
+async function loadModel() {
+  setModelStatus('model: loading…');
+  setLoader('Loading model…', null);
+  try {
+    const info = await estimator.load({
+      model: modelSelect.value,
+      device: $('device-select').value,
+      dtype: $('dtype-select').value,
+    });
+    setModelStatus(`model: ready · ${info.device} · ${info.dtype}`);
+    if (!state.busy) hideLoader();
+    return info;
+  } catch (err) {
+    setModelStatus('model: failed');
+    hideLoader();
+    showNotice(`Model failed to load: ${err.message}. Check your connection (weights come from huggingface.co) and try again, or switch backend to wasm.`, true);
+    throw err;
+  }
+}
+
+for (const id of ['model-select', 'device-select', 'dtype-select']) {
+  $(id).onchange = () => loadModel().catch(() => {});
+}
+
+function markStale(stale) {
+  state.dirty = stale;
+  for (const id of ['depth-meta', 'spatial-meta']) $(id).classList.toggle('stale', stale);
+  if (stale) {
+    $('depth-meta').textContent = 'drawing changed — regenerate';
+  }
+}
+
+function drawDepth(field) {
+  const c = state.depthCanvas;
+  if (!field) {
+    const ctx = c.getContext('2d');
+    c.width = c.height = 2;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 2, 2);
+    return;
+  }
+  DepthField.toCanvas(field.normalized, field.width, field.height, c);
+}
+
+
+const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 1 ? v.toFixed(3) : v.toPrecision(3));
+
+async function generate({ live: isLive = false } = {}) {
+  if (state.busy) {
+    // A newer request replaces any queued one; live requests stay live.
+    // An explicit (non-live) request wins over live ones.
+    state.queuedLive = state.queued ? state.queuedLive && isLive : isLive;
+    state.queued = true;
+    return;
+  }
+  clearTimeout(live.timer); // this run already covers any pending live update
+  state.busy = true;
+  $('generate').disabled = true;
+  showNotice('');
+
+  try {
+    // With the machine's ground shown, even a blank page is read: the model
+    // still finds a space in it.
+    const ground = spatial.params.ground;
+    if (drawing.isBlank() && !ground) {
+      // Nothing for the model to read; show a flat, blank plane.
+      state.field = null;
+      state.snapshot = drawing.snapshot(TEXTURE_SIZE);
+      state.snapshotId = String(Date.now());
+      drawDepth(null);
+      $('depth-placeholder').hidden = false;
+      $('depth-placeholder').innerHTML = 'Blank canvas.<br />Draw something or load a test.';
+      spatial.setDrawing(state.snapshot);
+      state.lines = null;
+      spatial.setLines(null);
+      spatial.setDepthField(null);
+      updateResultUI(null);
+      markStale(false);
+      showNotice('The canvas is blank, so there is nothing for the model to interpret. Draw lines or load a test drawing.');
+      return;
+    }
+
+    // One snapshot feeds the model, the texture and the line extraction, so
+    // all three stay aligned.
+    const snapshot = drawing.snapshot(TEXTURE_SIZE);
+
+    if (!estimator.info) await loadModel();
+    if (isLive) $('depth-meta').textContent = 'live · reading…';
+    else setLoader(`Inferring depth · ${estimator.info.device}`, null);
+    // Machine's ground: the model's raw reading of the whole page (no crop,
+    // no paper-bias removal), so the space it invents in the paper stays.
+    const raw = await readDepth(estimator, snapshot, {
+      frame: !ground,
+      removeBias: !ground,
+    });
+    state.frame = raw.frame;
+    const field = new DepthField(raw.data, raw.width, raw.height);
+    field.reading = ground ? 'raw' : 'refined';
+
+    state.field = field;
+    state.snapshot = snapshot;
+    state.snapshotId = String(Date.now());
+    $('depth-placeholder').hidden = true;
+    drawDepth(field);
+
+    $('r-model').textContent = DEPTH_MODELS.find((m) => m.id === raw.model)?.label ?? raw.model;
+    $('r-backend').textContent = `${raw.device} · ${raw.dtype}`;
+    $('r-time').textContent = `${raw.ms.toFixed(0)} ms · ${raw.width}×${raw.height}`;
+    let rmin = Infinity;
+    let rmax = -Infinity;
+    for (const v of raw.rawData) {
+      if (v < rmin) rmin = v;
+      if (v > rmax) rmax = v;
+    }
+    $('r-range').textContent = `${fmt(rmin)} … ${fmt(rmax)}`;
+    $('r-input').textContent =
+      [raw.frame ? `framed ${Math.round(raw.frame.size)} px` : 'full page', raw.bias ? 'paper bias removed' : 'raw'].join(' · ');
+    setModelStatus(`model: ready · ${raw.device} · ${raw.dtype}`);
+
+    if (field.isFlat) {
+      showNotice('The model returned an almost constant depth map: it perceives no depth variation in this drawing. The surface stays flat.');
+    } else if (field.stats.invalid) {
+      showNotice(`${field.stats.invalid} non-finite depth values were treated as farthest.`);
+    }
+
+    spatial.setDrawing(snapshot);
+    // The lines are extracted from the same snapshot the model saw.
+    const prevFocus = state.lines?.polylines?.length ? spatial.focus : null;
+    state.lines = vectorizeDrawing(snapshot);
+    spatial.setLines(state.lines);
+    // Live updates keep the camera where the viewer put it, unless the
+    // drawing has grown past what it frames.
+    if (!isLive || !prevFocus || !frames(prevFocus, spatial.focus)) spatial.resetView();
+    spatial.setDepthField(field);
+    updateResultUI(field);
+    markStale(false);
+    hideLoader();
+    if (isLive) spatial.settle();
+    else await spatial.transform(2000);
+  } catch (err) {
+    console.error(err);
+    hideLoader();
+    showNotice(`Depth inference failed: ${err.message}. The previous result is kept. Try again, or switch backend to wasm.`, true);
+  } finally {
+    hideLoader();
+    state.busy = false;
+    $('generate').disabled = false;
+    if (state.queued) {
+      const asLive = !!state.queuedLive;
+      state.queued = false;
+      state.queuedLive = undefined;
+      generate({ live: asLive });
+    }
+  }
+}
+$('generate').onclick = () => generate();
+
+function updateResultUI(field) {
+  $('depth-meta').textContent = field ? `${field.width} × ${field.height} · normalized` : 'blank';
+  updateSpatialMeta();
+  $('export-obj').disabled = !state.snapshot;
+  $('export-png').disabled = !state.snapshot;
+}
+
+function updateSpatialMeta() {
+  const field = state.field;
+  const shape = !field
+    ? 'flat'
+    : field.isFlat
+      ? 'flat (no depth)'
+      : spatial.translator.id === 'fold'
+        ? `folded · ${currentFolds.length} creases`
+        : 'displaced';
+  const fills = state.lines?.fills?.length ? ` · ${state.lines.fills.length} fills` : '';
+  const lines =
+    spatial.form === 'particles'
+      ? spatial.particleForm?.count
+        ? `${spatial.particleForm.count.toLocaleString('en')} particles · `
+        : ''
+      : state.lines
+        ? `${state.lines.polylines.length} lines${fills} · `
+        : '';
+  const extra = [];
+  if (field && spatial.params.ground) extra.push('ground');
+  $('spatial-meta').textContent = lines + shape + extra.map((e) => ` · ${e}`).join('');
+}
+
+
+// ------------------------------------------------------------------ 03 spatial
+
+const spatial = new SpatialView($('three-host'));
+
+// Creases (fold translator) drawn over the depth map, origami-style:
+// dash-dot = mountain (toward the viewer), dashed = valley (away).
+const creaseCanvas = $('crease-canvas');
+creaseCanvas.width = creaseCanvas.height = 1024;
+let currentFolds = [];
+
+function drawCreases(folds) {
+  currentFolds = folds;
+  const ctx = creaseCanvas.getContext('2d');
+  const S = creaseCanvas.width;
+  ctx.clearRect(0, 0, S, S);
+  const show = state.field && folds.length;
+  updateSpatialMeta();
+  const mountains = folds.filter((f) => f.mountain).length;
+  $('r-creases').textContent = folds.length
+    ? `${folds.length} · ${mountains} mountain / ${folds.length - mountains} valley`
+    : spatial.translator.folds ? 'none' : '— (displace)';
+  // The region the model actually saw (when framing is on).
+  if (state.frame && state.field) {
+    const f = state.frame;
+    const k = S / f.full;
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(f.left * k, f.top * k, f.size * k, f.size * k);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(f.left * k, f.top * k, f.size * k, f.size * k);
+  }
+  if (!show) return;
+  const toPx = (x, y) => [((x + 1) / 2) * S, ((1 - y) / 2) * S];
+  ctx.lineCap = 'butt';
+  folds.forEach((f, i) => {
+    if (!f.chord) return;
+    const [t0, t1] = f.chord;
+    const pt = (t) => toPx(f.nx * f.rho + f.ny * t, f.ny * f.rho - f.nx * t);
+    const a = pt(t0);
+    const b = pt(t1);
+    const dash = f.mountain ? [22, 8, 3, 8] : [14, 10];
+    for (const [color, width] of [['#fff', 7], ['#000', 3]]) {
+      ctx.setLineDash(color === '#fff' ? [] : dash);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(...a);
+      ctx.lineTo(...b);
+      ctx.stroke();
+    }
+    // Label with order and type; a tick points toward the side that folds.
+    // Spread labels along their creases so crossing creases don't collide.
+    const along = [0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.6, 0.15, 0.85, 0.35, 0.65, 0.25][i % 12];
+    const [mx, my] = pt(t0 + (t1 - t0) * along);
+    const [fx, fy] = [f.nx * f.flapSign, -f.ny * f.flapSign];
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(mx + fx * 34, my + fy * 34);
+    ctx.stroke();
+    const label = `${i + 1}${f.mountain ? 'M' : 'V'}`;
+    ctx.font = '600 26px ui-monospace, Menlo, monospace';
+    const w = ctx.measureText(label).width + 14;
+    const lx = mx - fx * 30 - w / 2;
+    const ly = my - fy * 30 - 17;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(lx, ly, w, 34);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(lx, ly, w, 34);
+    ctx.fillStyle = '#000';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, lx + w / 2, ly + 17);
+  });
+}
+spatial.onFoldsChange = drawCreases;
+
+function setMethod(id) {
+  const t = TRANSLATORS.find((x) => x.id === id) ?? TRANSLATORS[0];
+  for (const b of $('method-seg').children) b.classList.toggle('on', b.dataset.method === t.id);
+  for (const el of document.querySelectorAll('.fold-only')) el.hidden = t.id !== 'fold';
+  $('strength-label').textContent = t.id === 'fold' ? 'Relief' : 'Depth strength';
+  spatial.setTranslator(t);
+  updateSpatialMeta();
+}
+for (const t of TRANSLATORS) {
+  const b = document.createElement('button');
+  b.textContent = t.label;
+  b.dataset.method = t.id;
+  b.onclick = () => setMethod(t.id);
+  $('method-seg').append(b);
+}
+
+function bindSlider(id, outId, key, format, transform = (v) => v) {
+  const input = $(id);
+  const update = () => {
+    const v = transform(+input.value);
+    $(outId).textContent = format(v);
+    spatial.setParams({ [key]: v });
+  };
+  input.addEventListener('input', update);
+  update();
+}
+bindSlider('strength', 'strength-out', 'strength', (v) => v.toFixed(2));
+bindSlider('smooth', 'smooth-out', 'smoothness', (v) => v.toFixed(2));
+bindSlider('folds', 'folds-out', 'foldCount', (v) => String(v));
+bindSlider('thickness', 'thickness-out', 'thickness', (v) => `${v.toFixed(2)}×`);
+
+bindSlider('fold-angle', 'fold-angle-out', 'foldAngle', (v) => `${v}°`);
+setMethod('heightfield');
+
+/** Ghost / Grid on-off buttons. */
+function toggle(id) {
+  const b = $(id);
+  const on = !b.classList.contains('on');
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  spatial.setParams({ [id]: on });
+  if (id === 'ground') generate({ live: true }); // a different reading of the page
+  updateSpatialMeta();
+}
+$('ghost').onclick = () => toggle('ghost');
+$('grid').onclick = () => toggle('grid');
+$('ground').onclick = () => toggle('ground');
+
+// Background of the 3D view (and of the depth view's letterbox).
+const BACKGROUNDS = [
+  ['#a8a8a8', 'Grey'],
+  ['#ffffff', 'White'],
+  ['#efece4', 'Paper'],
+  ['#3a3a3a', 'Dark grey'],
+  ['#000000', 'Black'],
+  ['#1f3a5f', 'Navy'],
+];
+function setBackground(css) {
+  spatial.setBackground(css);
+  document.documentElement.style.setProperty('--view-bg', css);
+  $('bg-color').value = css;
+  for (const b of $('bg-swatches').children) b.classList.toggle('on', b.dataset.bg === css);
+}
+for (const [css, name] of BACKGROUNDS) {
+  const b = document.createElement('button');
+  b.dataset.bg = css;
+  b.title = name;
+  b.style.background = css;
+  b.onclick = () => setBackground(css);
+  $('bg-swatches').appendChild(b);
+}
+$('bg-color').oninput = (e) => setBackground(e.target.value);
+setBackground(BACKGROUNDS[0][0]);
+
+// The depth map is the panel's second view.
+function setView(view) {
+  for (const b of $('view-seg').children) b.classList.toggle('on', b.dataset.view === view);
+  $('three-host').hidden = view !== '3d';
+  $('depth-view').hidden = view !== 'depth';
+}
+for (const b of $('view-seg').children) b.onclick = () => setView(b.dataset.view);
+$('transform').onclick = () => spatial.transform(2000);
+$('reset-view').onclick = () => spatial.resetView();
+
+$('export-obj').onclick = () => {
+  if (spatial.form === 'particles') {
+    const ply = spatial.exportPLY();
+    if (ply) exportBlob(ply, `${state.lastName}_particles.ply`);
+  } else exportOBJ(spatial.exportMesh(), `${state.lastName}_spatial`);
+};
+
+function setForm(form) {
+  for (const b of $('form-seg').children) b.classList.toggle('on', b.dataset.form === form);
+  $('thickness-label').textContent = form === 'particles' ? 'Point size' : 'Line thickness';
+  $('export-obj').textContent = form === 'particles' ? 'Export PLY' : 'Export OBJ';
+  spatial.setForm(form);
+  updateSpatialMeta();
+}
+for (const b of $('form-seg').children) b.onclick = () => setForm(b.dataset.form);
+// Still of the 3D view, rendered at twice the panel size.
+$('export-png').onclick = () => exportPNG(spatial.still(2), `${state.lastName}_spatial.png`);
+
+// ------------------------------------------------------------------ keys
+
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (e.target instanceof HTMLSelectElement) return;
+  const mod = e.metaKey || e.ctrlKey;
+  const k = e.key.toLowerCase();
+  // Pen path in progress: Enter finishes, Esc cancels, Backspace / undo drop a point.
+  if (drawing.pathActive) {
+    if (k === 'enter') return void (e.preventDefault(), drawing.finishPath(false));
+    if (k === 'escape') return void (e.preventDefault(), drawing.cancelPath());
+    if (k === 'backspace' || k === 'delete' || (mod && k === 'z' && !e.shiftKey)) {
+      e.preventDefault();
+      drawing.removeLastPathPoint();
+      return;
+    }
+  }
+  if (mod && k === 'z') {
+    e.preventDefault();
+    e.shiftKey ? drawing.redo() : drawing.undo();
+  } else if (mod && k === 'y') {
+    e.preventDefault();
+    drawing.redo();
+  } else if (mod) {
+    return;
+  } else if (k >= '1' && k <= '7') {
+    const sw = $('swatches').children[+k - 1];
+    if (sw) setColor(sw.dataset.color);
+  } else if (k === 'b') setTool('brush');
+  else if (k === 'e') setTool('eraser');
+  else if (k === 'p') setTool('pen');
+  else if (k === 'u') setTool('shape');
+  else if (k === 'd') setView($('depth-view').hidden ? 'depth' : '3d');
+  else if (k === 'f') setTool('fill');
+  else if (k === 'h') toggle('ghost');
+  else if (k === 'r') toggle('grid');
+  else if (k === 'm') toggle('ground');
+  else if (k === '[') setBrushSize(drawing.brushSize - (drawing.brushSize > 10 ? 4 : 1));
+  else if (k === ']') setBrushSize(drawing.brushSize + (drawing.brushSize >= 10 ? 4 : 1));
+  else if (k === 'g') generate();
+  else if (k === 't') spatial.transform(2000);
+});
+
+// ------------------------------------------------------------------ boot
+
+drawDepth(null);
+// Start fetching the model right away so the first Generate is quick.
+loadModel().catch(() => {});
+
+// Expose for debugging / scripted experiments in the console.
+window.depthInstrument = { drawing, estimator, spatial, state, generate };
+
+    </script>
+  </body>
+</html>
